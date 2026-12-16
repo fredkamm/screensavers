@@ -25,9 +25,15 @@ def primary_resolution() -> tuple[int, int]:
 
 def create_school(screen_width: int, screen_height: int) -> list[Fish]:
     """Create fish spread across the screen with individual speeds and sizes."""
+    roster = list(SPECIES)
+    if FISH_COUNT >= len(roster):
+        roster.extend(random.choice(SPECIES) for _ in range(FISH_COUNT - len(roster)))
+    else:
+        roster = random.sample(roster, FISH_COUNT)
+    random.shuffle(roster)
+
     school: list[Fish] = []
-    for _ in range(FISH_COUNT):
-        species = random.choice(SPECIES)
+    for species in roster:
         speed = random.uniform(species.min_speed, species.max_speed)
         direction = random.choice((-1, 1))
         school.append(
