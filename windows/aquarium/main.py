@@ -1,125 +1,80 @@
-"""Fullscreen aquarium screensaver prototype with a school of fish."""
+"""Aquarium screensaver.
 
-import random
+With no arguments, this opens the fullscreen development view and closes on Escape.
+Windows starts a screensaver with /s, opens its settings with /c, and asks for the
+small preview with /p followed by a window handle.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pygame
 
-from bubbles import BubbleSystem
-from fish import LAYER_SIZE, LAYER_SPEED, Fish
-from scenery import Scenery
-from species import SPECIES
-from stage import world_scale
-
-FPS = 60
-BACKGROUND = (0, 0, 0)
-PRIMARY_DISPLAY = 0
-FISH_COUNT = 26
-SOFT_CAP = 4
-MIN_SCALE = 0.9
-MAX_SCALE = 1.1
-
-
-def primary_resolution() -> tuple[int, int]:
-    """Return the primary monitor's desktop resolution in pixels."""
-    sizes = pygame.display.get_desktop_sizes()
-    if not sizes:
-        raise RuntimeError("No active displays were reported.")
-    return sizes[PRIMARY_DISPLAY]
+from engine import AquariumApp, DisplayWatch, escape_should_stop
+from host.activity import ActivityExit, PreviewExit
+from host.arguments import ArgumentError, parse_arguments
+from host.display import (
+    monitor_layout,
+    open_preview,
+    open_primary_fullscreen,
+    open_screensaver,
+    refit_screensaver,
+    release_display,
+)
+from host.session import present
+from host.win32 import WindowError
 
 
-def create_school(screen_width: int, screen_height: int) -> list[Fish]:
-    """Create a varied school sized for this display.
-
-    One of every species comes first, so each kind appears. Further fish are
-    drawn at random from species that are still under their limit.
-    """
-    counts = {species: 0 for species in SPECIES}
-    roster = []
-    for species in SPECIES:
-        if len(roster) >= FISH_COUNT:
-            break
-        roster.append(species)
-        counts[species] += 1
-    while len(roster) < FISH_COUNT:
-        eligible = [
-            species
-            for species in SPECIES
-            if counts[species] < (species.max_count if species.max_count is not None else SOFT_CAP)
-        ]
-        if not eligible:
-            break
-        species = random.choice(eligible)
-        roster.append(species)
-        counts[species] += 1
-    random.shuffle(roster)
-
-    scale = world_scale(screen_height)
-    school: list[Fish] = []
-    for index, species in enumerate(roster):
-        layer = index % 3
-        speed = random.uniform(species.min_speed, species.max_speed) * LAYER_SPEED[layer] * scale
-        direction = random.choice((-1, 1))
-        size = random.uniform(MIN_SCALE, MAX_SCALE) * LAYER_SIZE[layer] * scale
-        school.append(
-            Fish(
-                species,
-                pygame.Vector2(
-                    random.uniform(0, screen_width),
-                    random.uniform(
-                        screen_height * species.depth_min,
-                        screen_height * species.depth_max,
-                    ),
-                ),
-                pygame.Vector2(speed * direction, 0),
-                screen_width,
-                screen_height,
-                size,
-                layer,
-            )
-        )
-    return school
-
-
-def main() -> None:
-    """Open a fullscreen black window and swim a school of fish until Escape."""
-    pygame.init()
+def main(argv: list[str] | None = None) -> int:
+    """Run the mode selected by the command line."""
+    arguments = list(sys.argv[1:] if argv is None else argv)
     try:
-        screen = pygame.display.set_mode(
-            primary_resolution(),
-            pygame.FULLSCREEN,
-            display=PRIMARY_DISPLAY,
-        )
-        pygame.mouse.set_visible(False)
-        width, height = screen.get_size()
-        school = create_school(width, height)
-        scenery = Scenery(width, height, enabled=True)
-        bubbles = BubbleSystem(width, height, enabled=True, scenery=scenery)
-        clock = pygame.time.Clock()
-        running = True
-        while running:
-            dt = clock.tick(FPS) / 1000
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT or (
-                    event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
-                ):
-                    running = False
+        request = parse_arguments(arguments)
+    except ArgumentError as error:
+        print(error, file=sys.stderr)
+        return 1
+    if request.mode == "configure":
+        from settings_dialog import show_settings_dialog
 
-            for fish in school:
-                fish.update(dt, school)
-            bubbles.update(dt)
-            screen.fill(BACKGROUND)
-            scenery.draw(screen)
-            ordered = sorted(school, key=lambda fish: (fish.layer, fish.position.y))
-            for layer in range(3):
-                if layer < 2:
-                    bubbles.draw(screen, layer)
-                for fish in ordered:
-                    if fish.layer == layer:
-                        fish.draw(screen)
-            pygame.display.flip()
+        show_settings_dialog(request.parent_hwnd)
+        return 0
+    if request.mode == "password":
+        return 0
+    if request.mode == "preview":
+        hwnd = request.preview_hwnd
+        if not hwnd:
+            print("Preview mode requires a window handle.", file=sys.stderr)
+            return 1
+        return _run_window(lambda: open_preview(hwnd), PreviewExit(hwnd), False)
+    if request.mode == "screensaver":
+        regions, scale_height = monitor_layout()
+        app = AquariumApp(regions=regions, scale_height=scale_height, scale_population=True)
+        return _run_window(open_screensaver, ActivityExit(), True, DisplayWatch(app, refit_screensaver))
+    return _run_develop()
+
+
+def _run_develop() -> int:
+    try:
+        screen = open_primary_fullscreen()
+        present(screen, AquariumApp(scale_population=True), escape_should_stop, hide_cursor=True)
+        return 0
     finally:
-        pygame.quit()
+        release_display()
+
+
+def _run_window(open_screen, should_stop, hide_cursor: bool, app: AquariumApp | None = None) -> int:
+    try:
+        screen = open_screen()
+        present(screen, app or AquariumApp(), should_stop, hide_cursor=hide_cursor)
+        return 0
+    except (WindowError, pygame.error) as error:
+        print(error, file=sys.stderr)
+        return 1
+    finally:
+        release_display()
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

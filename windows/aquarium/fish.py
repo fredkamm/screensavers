@@ -1,8 +1,9 @@
 """Fish that steer through the aquarium.
 
-The screen is the viewer's field of view. Fish swim past the left, right,
-and upper edges, wait out of sight, and come back on a new course. The
-sand is the one solid boundary.
+The combined displays are the viewer's field of view. Fish swim past the
+outer left, right, and upper edges, wait out of sight, and come back on a
+new course. Seams and gaps between monitors are open water. The sand on
+each monitor is the solid boundary.
 """
 
 import math
@@ -10,6 +11,7 @@ import random
 
 import pygame
 
+from layout import Water
 from scenery import Scenery
 from species import FishSpecies
 
@@ -25,6 +27,7 @@ STEER_STEP = 1 / 30
 
 _phase_random = random.Random()
 _startup_span: float | None = None
+_reef_size_cache: tuple[int, int] | None = None
 
 
 class Fish:
@@ -42,18 +45,22 @@ class Fish:
         scale: float = 1.0,
         layer: int = MIDDLE_LAYER,
         animation_time: float | None = None,
+        water: Water | None = None,
     ) -> None:
         """Create a fish at position moving by velocity, in pixels per second.
 
         scale multiplies the species base width. Height follows the shared
         frame's aspect ratio. Frames face left unless the fish swims right.
         layer is the depth band: distant fish are smaller, slower, and dimmer.
+        water is the combined display area. A single screen is used when it
+        is omitted.
         """
         self.species = species
         self.position = pygame.Vector2(position)
         self.velocity = pygame.Vector2(velocity)
-        self.screen_width = screen_width
-        self.screen_height = screen_height
+        self.water = water or Water.single(screen_width, screen_height)
+        self.screen_width = self.water.width
+        self.screen_height = self.water.height
         self.scale = scale
         self.layer = layer
         self.brightness = LAYER_BRIGHTNESS[layer]
@@ -132,7 +139,6 @@ class Fish:
         self.cruise_speed = max(1.0, abs(self.velocity.x))
         self.offscreen_time = 0.0
         self._exit_edge: str | None = None
-        self._floor_y = self._compute_floor_y()
         self.turn_rate = _phase_random.uniform(0.45, 0.75)
         self.acceleration = self.cruise_speed * 0.85
         self.arrival = max(24.0, self._sprite_width() * 0.65)
@@ -159,7 +165,7 @@ class Fish:
         if motion in {"hover", "glide", "patrol"}:
             self.position.y = min(max(self.position.y, min_y), max_y)
         else:
-            self.position.y = min(self.position.y, self._floor_y)
+            self.position.y = min(self.position.y, self._floor_y())
         self._has_entered = False
         self.offscreen_time = _startup_delay()
         self._park_offscreen()
@@ -290,7 +296,7 @@ class Fish:
         if confine:
             y = min(max(y, min_y), max_y)
         else:
-            y = min(y, self._floor_y)
+            y = min(y, self._floor_y())
         if abs(x - self.position.x) < 8 and abs(y - self.position.y) < 8:
             x = self.position.x + math.copysign(self.screen_width * 0.3, math.cos(self.heading) or 1)
         self.target.update(x, y)
@@ -298,7 +304,7 @@ class Fish:
     def _target_past_side(self, forward: float, y: float) -> None:
         """Aim beyond the side the fish is already facing."""
         extra = self._sprite_width() * _phase_random.uniform(0.55, 1.35)
-        x = self.screen_width + extra if forward >= 0 else -extra
+        x = self.water.right + extra if forward >= 0 else self.water.left - extra
         self.target.update(x, y)
 
     def _target_open_exit(self, forward: float) -> None:
@@ -309,13 +315,13 @@ class Fish:
             self.target.update(x, y)
             return
         y = self.position.y + self.screen_height * _phase_random.uniform(-0.2, 0.1)
-        self._target_past_side(forward, min(y, self._floor_y))
+        self._target_past_side(forward, min(y, self._floor_y()))
 
     def _target_is_exit(self) -> bool:
         """Return whether the destination lies outside the field of view."""
-        if self.target.x < -8 or self.target.x > self.screen_width + 8:
+        if self.target.x < self.water.left - 8 or self.target.x > self.water.right + 8:
             return True
-        if self.target.y < -8 and self.species.motion in {"cruise", "curve"}:
+        if self.target.y < self.water.top - 8 and self.species.motion in {"cruise", "curve"}:
             return True
         return False
 
@@ -326,7 +332,7 @@ class Fish:
         if confined and self.position.y < min_y:
             self.position.y = min_y
             self.target.y = max(self.target.y, min_y + (max_y - min_y) * 0.35)
-        floor = max_y if confined else self._floor_y
+        floor = max_y if confined else self._floor_y()
         if self.position.y > floor:
             self.position.y = floor
             self.target.y = min(self.target.y, floor - max(16.0, (floor - min_y) * 0.2))
@@ -340,27 +346,23 @@ class Fish:
         self.velocity.xy = (0, 0)
 
     def _touches_view(self) -> bool:
-        """Return whether any part of the sprite is inside the screen."""
+        """Return whether any part of the sprite is inside the combined displays."""
         half_w = self._sprite_width() / 2
         half_h = self._sprite_height() / 2
-        return (
-            self.position.x + half_w > 0
-            and self.position.x - half_w < self.screen_width
-            and self.position.y + half_h > 0
-            and self.position.y - half_h < self.screen_height
-        )
+        return self.water.touches(self.position.x, self.position.y, half_w, half_h)
 
     def _outside_edge(self) -> str | None:
-        """Return the open edge this fish has completely crossed, if any."""
+        """Return the outer edge this fish has completely crossed, if any."""
         half_w = self._sprite_width() / 2
         half_h = self._sprite_height() / 2
-        if self.position.x + half_w < 0:
-            return "left"
-        if self.position.x - half_w > self.screen_width:
-            return "right"
-        if self.position.y + half_h < 0:
-            return "top"
-        return None
+        return self.water.outside_edge(
+            self.position.x,
+            self.position.y,
+            half_w,
+            half_h,
+            math.cos(self.heading),
+            math.sin(self.heading),
+        )
 
     def _away_duration(self) -> float:
         """Return how long this fish stays outside the view."""
@@ -473,23 +475,21 @@ class Fish:
     def _body_radius(self) -> float:
         return min(self._sprite_width(), self._sprite_height()) * 0.42
 
-    def _compute_floor_y(self) -> float:
-        """Return the lowest sprite center that stays above the sand."""
-        source = Scenery.load_source()
-        src_w, src_h = source.get_size()
-        scale = max(self.screen_width / src_w, self.screen_height / src_h)
-        scaled_h = src_h * scale
-        offset = (self.screen_height - scaled_h) / 2
-        sand = offset + 0.835 * scaled_h
-        limit = min(float(self.screen_height), sand)
-        return limit - self._sprite_height() * 0.5
+    def _floor_y(self) -> float:
+        """Return the sand limit of the monitor under this fish."""
+        return self.water.floor_at(self.position.x, self.position.y, self._sprite_height(), _reef_size())
 
     def _habitat(self) -> tuple[float, float]:
-        """Return the center y band for this species, above the sand."""
-        floor = self._floor_y
-        ceiling = self._sprite_height() * 0.15
+        """Return this species' depth band on the monitor under the fish."""
+        return self._habitat_in(self.water.region_at(self.position.x, self.position.y))
+
+    def _habitat_in(self, region) -> tuple[float, float]:
+        """Return this species' depth band on one monitor."""
+        floor = region.floor_y(self._sprite_height(), _reef_size())
+        ceiling = region.y + self._sprite_height() * 0.15
         if floor <= ceiling:
-            middle = min(self.screen_height, floor) * 0.5
+            local_floor = floor - region.y
+            middle = region.y + min(region.height, local_floor) * 0.5
             return middle, middle
         span = floor - ceiling
         min_y = ceiling + span * self.species.depth_min
@@ -497,33 +497,36 @@ class Fish:
         return min_y, max_y
 
     def _park_offscreen(self) -> None:
-        """Hold a fish fully outside the screen until its visit begins."""
+        """Hold a fish fully outside the combined displays until its visit begins."""
         margin = self._horizontal_extent() + 4
         if math.cos(self.heading) < 0:
-            self.position.x = -margin
+            self.position.x = self.water.left - margin
         else:
-            self.position.x = self.screen_width + margin
+            self.position.x = self.water.right + margin
         self.velocity.xy = (0, 0)
 
     def _place_at_entry(self) -> None:
         """Arrive just outside a random edge, already swimming inward."""
         self._has_entered = False
         edge = _phase_random.choice(self._entry_edges())
-        min_y, max_y = self._habitat()
+        region = _phase_random.choice(self.water.regions_on_edge(edge))
+        min_y, max_y = self._habitat_in(region)
         half_w = self._sprite_width() / 2
         half_h = self._sprite_height() / 2
         pitch = self._entry_pitch()
         if edge == "left":
-            self.position.update(-half_w - 1, _phase_random.uniform(min_y, max_y))
+            self.position.update(self.water.left - half_w - 1, _phase_random.uniform(min_y, max_y))
             self.heading = _phase_random.uniform(-pitch, pitch)
         elif edge == "right":
-            self.position.update(self.screen_width + half_w + 1, _phase_random.uniform(min_y, max_y))
+            self.position.update(self.water.right + half_w + 1, _phase_random.uniform(min_y, max_y))
             self.heading = _wrap_angle(math.pi + _phase_random.uniform(-pitch, pitch))
         else:
             inset = half_w + 8
+            span_left = region.x + inset
+            span_right = region.x + region.width - inset
             self.position.update(
-                _phase_random.uniform(inset, max(inset, self.screen_width - inset)),
-                -half_h - 1,
+                _phase_random.uniform(span_left, max(span_left, span_right)),
+                region.y - half_h - 1,
             )
             slant = _phase_random.uniform(math.radians(24), math.radians(52))
             self.heading = math.pi / 2 + slant * _phase_random.choice((-1.0, 1.0))
@@ -547,16 +550,24 @@ class Fish:
             reach = self._sprite_height() * _phase_random.uniform(1.4, 3.2)
             x = self.position.x + math.copysign(reach, math.cos(self.heading) or 1)
             margin = self._sprite_width()
-            x = min(max(x, margin), self.screen_width - margin)
+            x = min(max(x, self.water.left + margin), self.water.right - margin)
         elif motion in {"glide", "patrol"}:
             y = min(max(y, min_y), max_y)
             if math.cos(self.heading) >= 0:
-                x = max(x, self.screen_width + self._sprite_width() * 0.4)
+                x = max(x, self.water.right + self._sprite_width() * 0.4)
             else:
-                x = min(x, -self._sprite_width() * 0.4)
+                x = min(x, self.water.left - self._sprite_width() * 0.4)
         else:
-            y = min(y, self._floor_y)
+            y = min(y, self._floor_y())
         self.target.update(x, y)
+
+
+def _reef_size() -> tuple[int, int]:
+    """Return the reef picture size, loaded once the display can convert it."""
+    global _reef_size_cache
+    if _reef_size_cache is None:
+        _reef_size_cache = Scenery.load_source().get_size()
+    return _reef_size_cache
 
 
 def _startup_delay() -> float:

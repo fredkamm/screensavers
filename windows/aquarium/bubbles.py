@@ -92,27 +92,34 @@ class _Bubble:
 class BubbleSystem:
     """A capped field of bubbles from the reef and the tube sponges."""
 
+    _images: dict[tuple[int, int, int], pygame.Surface] = {}
+
     def __init__(
         self,
         screen_width: int,
         screen_height: int,
         enabled: bool = True,
         scenery: Scenery | None = None,
+        density: float = 1.0,
     ) -> None:
-        """Place reef and tube emitters for a screen of the given size."""
-        self.enabled = enabled
+        """Place reef and tube emitters for a screen of the given size.
+
+        density 1 keeps the usual bubble cap. Other values scale that cap, and
+        0 turns the field off.
+        """
+        self.enabled = enabled and density > 0
         self.screen_width = screen_width
         self.screen_height = screen_height
         self._scenery = scenery
         scale = world_scale(screen_height)
         self._bubbles: list[_Bubble] = []
-        self._images: dict[tuple[int, int, int], pygame.Surface] = {}
         self._radius_min = max(2, round(MIN_RADIUS * scale))
         self._radius_max = max(self._radius_min + 2, round(MAX_RADIUS * scale))
         self._rise_min = MIN_RISE_SPEED * scale
         self._rise_max = MAX_RISE_SPEED * scale
         self._jitter = 10 * scale
-        self._cap = max(24, round(MAX_BUBBLES * max(screen_width, 1) / REFERENCE_WIDTH))
+        base_cap = max(24, round(MAX_BUBBLES * max(screen_width, 1) / REFERENCE_WIDTH))
+        self._cap = base_cap if density == 1 else max(0, round(base_cap * density))
         self._emitters = _build_emitters(scenery, screen_width, screen_height)
 
     def update(self, dt: float) -> None:
@@ -211,12 +218,12 @@ class BubbleSystem:
         """Return a cached bubble for this size, transparency, and depth."""
         alpha_step = max(1, min(4, round(alpha * 4)))
         key = (radius, alpha_step, layer)
-        image = self._images.get(key)
+        image = BubbleSystem._images.get(key)
         if image is None:
             depth = 0.82 if layer == 0 else 1.0
             brightness = depth * (0.78 + 0.22 * alpha_step / 4)
             image = _render_bubble(radius, brightness)
-            self._images[key] = image
+            BubbleSystem._images[key] = image
         return image
 
 
