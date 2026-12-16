@@ -1,6 +1,7 @@
 """Tests for aquarium settings validation and storage."""
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ WINDOWS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WINDOWS))
 sys.path.insert(0, str(WINDOWS / "aquarium"))
 
+from resources import asset_directory
 from settings import (
     AquariumSettings,
     ValidationError,
@@ -112,6 +114,18 @@ class SettingsValidationTest(unittest.TestCase):
             self.assertFalse(file.with_suffix(".json.tmp").exists())
             file.write_text(json.dumps({"population": 4}), encoding="utf-8")
             self.assertEqual(load_settings(file), AquariumSettings())
+
+    def test_artwork_is_found_from_another_working_directory(self) -> None:
+        pictures = WINDOWS / "aquarium" / "assets"
+        previous = Path.cwd()
+        try:
+            os.chdir(Path.home())
+            located = asset_directory()
+            self.assertEqual(located, pictures)
+            self.assertTrue((located / "reef_background.png").is_file())
+            self.assertTrue((located / "yellow_tang_swim.png").is_file())
+        finally:
+            os.chdir(previous)
 
 
 if __name__ == "__main__":

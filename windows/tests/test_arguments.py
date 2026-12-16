@@ -8,7 +8,7 @@ from pathlib import Path
 WINDOWS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WINDOWS))
 
-from host.arguments import ArgumentError, parse_arguments
+from host.arguments import ArgumentError, parse_arguments, select_launch
 
 MAIN = WINDOWS / "aquarium" / "main.py"
 PYTHON = Path(sys.executable)
@@ -20,6 +20,14 @@ class ParseArgumentsTest(unittest.TestCase):
         self.assertEqual(request.mode, "develop")
         self.assertIsNone(request.parent_hwnd)
         self.assertIsNone(request.preview_hwnd)
+        self.assertEqual(select_launch([]).mode, "develop")
+
+    def test_packaged_file_without_arguments_opens_settings(self) -> None:
+        self.assertEqual(select_launch([], packaged=True).mode, "configure")
+        self.assertEqual(select_launch(["/s"], packaged=True).mode, "screensaver")
+        self.assertEqual(select_launch(["/c"], packaged=True).mode, "configure")
+        self.assertEqual(select_launch(["/p", "99"], packaged=True).preview_hwnd, 99)
+        self.assertEqual(select_launch(["/a"], packaged=True).mode, "password")
 
     def test_screensaver_switch_is_case_insensitive(self) -> None:
         self.assertEqual(parse_arguments(["/s"]).mode, "screensaver")

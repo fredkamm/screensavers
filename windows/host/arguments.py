@@ -33,6 +33,19 @@ _MODES = {
 }
 
 
+def select_launch(argv: Sequence[str], *, packaged: bool = False) -> LaunchRequest:
+    """Parse switches, then apply the packaged screensaver's no-argument rule.
+
+    A source run with no arguments stays on the development launch. The
+    standalone file opens settings instead, which is what happens when that
+    file is started by itself. /s, /c, and /p are unchanged either way.
+    """
+    request = parse_arguments(argv)
+    if packaged and request.mode == "develop":
+        return LaunchRequest("configure")
+    return request
+
+
 def parse_arguments(argv: Sequence[str]) -> LaunchRequest:
     """Parse screensaver switches.
 

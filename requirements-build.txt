@@ -1,0 +1,11 @@
+# Build tools for the Windows screensaver. Runtime libraries stay in requirements.txt.
+# PyInstaller 6.15.0 added Python 3.14 support. Keep pyinstaller and
+# pyinstaller-hooks-contrib in step; the other pins are the versions resolved
+# with those two on this Python 3.14 environment.
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+altgraph==0.17.5
+packaging==26.4
+pefile==2024.8.26
+pywin32-ctypes==0.2.3
+setuptools==84.2.1

@@ -3,7 +3,9 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-ASSETS = Path(__file__).resolve().parent / "assets"
+from resources import asset_directory
+
+ASSETS = asset_directory()
 
 
 @dataclass(frozen=True)

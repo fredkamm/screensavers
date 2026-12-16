@@ -1,10 +1,10 @@
 """Fullscreen reef background for the aquarium."""
 
-from pathlib import Path
-
 import pygame
 
-REEF_PATH = Path(__file__).resolve().parent / "assets" / "reef_background.png"
+from resources import asset_directory
+
+REEF_PATH = asset_directory() / "reef_background.png"
 
 
 class Scenery:
