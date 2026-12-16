@@ -4,6 +4,7 @@ import random
 
 import pygame
 
+from bubbles import BubbleSystem
 from fish import Fish
 from species import SPECIES
 
@@ -64,6 +65,7 @@ def main() -> None:
         pygame.mouse.set_visible(False)
         width, height = screen.get_size()
         school = create_school(width, height)
+        bubbles = BubbleSystem(width, height, enabled=True)
         clock = pygame.time.Clock()
         running = True
         while running:
@@ -76,7 +78,9 @@ def main() -> None:
 
             for fish in school:
                 fish.update(dt)
+            bubbles.update(dt)
             screen.fill(BACKGROUND)
+            bubbles.draw(screen)
             for fish in school:
                 fish.draw(screen)
             pygame.display.flip()
