@@ -13,8 +13,8 @@ from stage import world_scale
 FPS = 60
 BACKGROUND = (0, 0, 0)
 PRIMARY_DISPLAY = 0
-FISH_COUNT = 18
-SOFT_CAP = 3
+FISH_COUNT = 26
+SOFT_CAP = 4
 MIN_SCALE = 0.9
 MAX_SCALE = 1.1
 
@@ -28,7 +28,11 @@ def primary_resolution() -> tuple[int, int]:
 
 
 def create_school(screen_width: int, screen_height: int) -> list[Fish]:
-    """Create a balanced school sized for this display."""
+    """Create a varied school sized for this display.
+
+    One of every species comes first, so each kind appears. Further fish are
+    drawn at random from species that are still under their limit.
+    """
     counts = {species: 0 for species in SPECIES}
     roster = []
     for species in SPECIES:
@@ -44,8 +48,7 @@ def create_school(screen_width: int, screen_height: int) -> list[Fish]:
         ]
         if not eligible:
             break
-        least = min(counts[species] for species in eligible)
-        species = random.choice([species for species in eligible if counts[species] == least])
+        species = random.choice(eligible)
         roster.append(species)
         counts[species] += 1
     random.shuffle(roster)

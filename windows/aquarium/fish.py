@@ -136,7 +136,7 @@ class Fish:
         self.turn_rate = _phase_random.uniform(0.45, 0.75)
         self.acceleration = self.cruise_speed * 0.85
         self.arrival = max(24.0, self._sprite_width() * 0.65)
-        self.separation = 0.9
+        self.separation = 1.0
         if motion == "hover":
             self.cruise_speed *= 0.55
             self.turn_rate = _phase_random.uniform(0.7, 1.05)
@@ -160,6 +160,7 @@ class Fish:
             self.position.y = min(max(self.position.y, min_y), max_y)
         else:
             self.position.y = min(self.position.y, self._floor_y)
+        self._has_entered = False
         self.offscreen_time = _startup_delay()
         self._park_offscreen()
         self.velocity.xy = (0, 0)
@@ -261,7 +262,7 @@ class Fish:
                 confine=True,
             )
             return
-        if _phase_random.random() < (0.42 if motion == "curve" else 0.36):
+        if _phase_random.random() < (0.55 if motion == "curve" else 0.5):
             self._target_open_exit(forward)
             return
         if _phase_random.random() < (0.18 if motion == "curve" else 0.14):
@@ -329,12 +330,25 @@ class Fish:
         if self.position.y > floor:
             self.position.y = floor
             self.target.y = min(self.target.y, floor - max(16.0, (floor - min_y) * 0.2))
+        if self._touches_view():
+            self._has_entered = True
         edge = self._outside_edge()
-        if edge is None or (edge == "top" and confined):
+        if edge is None or not self._has_entered or (edge == "top" and confined):
             return
         self._exit_edge = edge
         self.offscreen_time = self._away_duration()
         self.velocity.xy = (0, 0)
+
+    def _touches_view(self) -> bool:
+        """Return whether any part of the sprite is inside the screen."""
+        half_w = self._sprite_width() / 2
+        half_h = self._sprite_height() / 2
+        return (
+            self.position.x + half_w > 0
+            and self.position.x - half_w < self.screen_width
+            and self.position.y + half_h > 0
+            and self.position.y - half_h < self.screen_height
+        )
 
     def _outside_edge(self) -> str | None:
         """Return the open edge this fish has completely crossed, if any."""
@@ -352,12 +366,12 @@ class Fish:
         """Return how long this fish stays outside the view."""
         motion = self.species.motion
         if motion == "patrol":
-            return _phase_random.uniform(45.0, 90.0)
+            return _phase_random.uniform(40.0, 70.0)
         if motion == "hover":
-            return _phase_random.uniform(8.0, 18.0)
+            return _phase_random.uniform(5.0, 12.0)
         if motion == "glide":
-            return _phase_random.uniform(10.0, 22.0)
-        return _phase_random.uniform(4.0, 12.0)
+            return _phase_random.uniform(6.0, 14.0)
+        return _phase_random.uniform(3.0, 8.0)
 
     def _entry_edges(self) -> tuple[str, ...]:
         """Return edges this species may reappear from, skipping the one it left by."""
@@ -493,6 +507,7 @@ class Fish:
 
     def _place_at_entry(self) -> None:
         """Arrive just outside a random edge, already swimming inward."""
+        self._has_entered = False
         edge = _phase_random.choice(self._entry_edges())
         min_y, max_y = self._habitat()
         half_w = self._sprite_width() / 2
