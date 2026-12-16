@@ -10,7 +10,7 @@ No GitHub release is published yet, so this catalog has no download to offer. A 
 
 ### Aquarium
 
-**Screenshot.** None in the repository yet.
+![Aquarium screensaver, reef with fish and bubbles](windows/aquarium/screenshot.png)
 
 A quiet, retro-inspired reef. Painted coral, ten kinds of fish, and bubbles, full screen when the computer is idle.
 
