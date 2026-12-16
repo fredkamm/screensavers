@@ -29,7 +29,8 @@ def create_school(screen_width: int, screen_height: int) -> list[Fish]:
     """Create fish spread across the screen with individual speeds and sizes."""
     roster = list(SPECIES)
     if FISH_COUNT >= len(roster):
-        roster.extend(random.choice(SPECIES) for _ in range(FISH_COUNT - len(roster)))
+        pool = [species for species in SPECIES if species.max_count != 1] or list(SPECIES)
+        roster.extend(random.choice(pool) for _ in range(FISH_COUNT - len(roster)))
     else:
         roster = random.sample(roster, FISH_COUNT)
     random.shuffle(roster)
@@ -43,7 +44,10 @@ def create_school(screen_width: int, screen_height: int) -> list[Fish]:
                 species,
                 pygame.Vector2(
                     random.uniform(0, screen_width),
-                    random.uniform(0, screen_height),
+                    random.uniform(
+                        screen_height * species.depth_min,
+                        screen_height * species.depth_max,
+                    ),
                 ),
                 pygame.Vector2(speed * direction, 0),
                 screen_width,
