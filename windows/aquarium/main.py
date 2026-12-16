@@ -5,13 +5,12 @@ import random
 import pygame
 
 from fish import Fish
+from species import SPECIES
 
 FPS = 60
 BACKGROUND = (0, 0, 0)
 PRIMARY_DISPLAY = 0
 FISH_COUNT = 12
-MIN_SPEED = 50
-MAX_SPEED = 150
 MIN_SCALE = 0.6
 MAX_SCALE = 1.4
 
@@ -28,10 +27,12 @@ def create_school(screen_width: int, screen_height: int) -> list[Fish]:
     """Create fish spread across the screen with individual speeds and sizes."""
     school: list[Fish] = []
     for _ in range(FISH_COUNT):
-        speed = random.uniform(MIN_SPEED, MAX_SPEED)
+        species = random.choice(SPECIES)
+        speed = random.uniform(species.min_speed, species.max_speed)
         direction = random.choice((-1, 1))
         school.append(
             Fish(
+                species,
                 pygame.Vector2(
                     random.uniform(0, screen_width),
                     random.uniform(0, screen_height),
