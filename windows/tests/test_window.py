@@ -177,9 +177,43 @@ class SettingsDialogWindowTest(unittest.TestCase):
                     collect(child)
 
             collect(root)
-            self.assertTrue({"OK", "Cancel", "Reset to Defaults"} <= labels)
+            self.assertTrue({"OK", "Cancel", "Reset to Defaults", "Frame rate"} <= labels)
+            boxes = []
+
+            def find_boxes(widget: tk.Misc) -> None:
+                if widget.winfo_class() == "TCombobox":
+                    boxes.append(widget)
+                for child in widget.winfo_children():
+                    find_boxes(child)
+
+            find_boxes(root)
+            self.assertEqual([box.get() for box in boxes], ["60"])
+            boxes[0].set("30")
+            reset = _button_named(root, "Reset to Defaults")
+            reset.invoke()
+            self.assertEqual(boxes[0].get(), "60")
         finally:
             root.destroy()
+
+
+def _button_named(widget, label: str):
+    import tkinter as tk
+
+    found = []
+
+    def walk(item) -> None:
+        try:
+            if item.winfo_class() == "TButton" and item.cget("text") == label:
+                found.append(item)
+        except tk.TclError:
+            pass
+        for child in item.winfo_children():
+            walk(child)
+
+    walk(widget)
+    if not found:
+        raise AssertionError(f"Missing button {label}")
+    return found[0]
 
 
 def _center_delta(dialog: int, owner: int) -> int:

@@ -33,6 +33,8 @@ _TUBE_MOUTHS: tuple[tuple[int, int, int], ...] = (
 )
 
 _random = random.Random()
+# Crevice fractions belong to the source picture, not to one monitor.
+_crevice_fractions: dict[int, list[tuple[float, float]]] = {}
 
 
 @dataclass
@@ -310,11 +312,26 @@ def _near_tube(across: float, down: float) -> bool:
 
 
 def _reef_sources(scenery: Scenery | None) -> list[tuple[float, float]]:
-    """Find crevices and rock tops in the reef picture, as fractions of the image."""
+    """Find crevices and rock tops in the reef picture, as fractions of the image.
+
+    The scan is cached on the source surface. Each monitor maps those fractions
+    through its own scenery, so a mirrored reef still places bubbles on the
+    flipped openings.
+    """
     fallback = [(0.18, 0.7), (0.32, 0.8), (0.5, 0.86), (0.68, 0.78), (0.84, 0.72)]
     if scenery is None:
         return fallback
     image = scenery.load_source()
+    cached = _crevice_fractions.get(id(image))
+    if cached is not None:
+        return cached
+    found = _scan_crevices(image, fallback)
+    _crevice_fractions[id(image)] = found
+    return found
+
+
+def _scan_crevices(image: pygame.Surface, fallback: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Walk the source reef once and return crevice points as image fractions."""
     width, height = image.get_size()
     columns: list[tuple[int, int]] = []
     for x in range(0, width, 4):

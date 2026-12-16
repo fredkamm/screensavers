@@ -31,6 +31,7 @@ def present(screen: pygame.Surface, app: SaverApp, should_stop: StopCheck, *, hi
     pygame.event.clear()
     clock = pygame.time.Clock()
     app.start(screen)
+    fps = getattr(app, "frame_rate", fps)
     try:
         while True:
             dt = clock.tick(fps) / 1000

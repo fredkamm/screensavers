@@ -30,12 +30,13 @@ Any species can be turned off in Aquarium Settings. The shark and the stingray a
 | Fish population | 26 | 0–40 |
 | Swimming speed | 1.0 | 0.5–2.0 |
 | Bubble density | 1.0 | 0–2.0 |
+| Frame rate | 60 | 30 or 60 |
 | Show reef scenery | On | On or off |
 | Species toggles | All on | One switch per species |
 
 When no settings file exists, a multi-monitor desktop scales that default population by the combined area of the displays, using 2560×1440 as the reference, and still clamps the result to 0–40. A saved population is not scaled again. Density `0` disables bubbles. Hiding the reef skips the background picture. Bubbles still rise when density is above zero, and the fish keep swimming.
 
-Saved values go to `%LOCALAPPDATA%\Screensavers\Aquarium\settings.json`, not into the executable.
+Saved values go to `%LOCALAPPDATA%\Screensavers\Aquarium\settings.json`, not into the executable. A file saved before frame rate existed still loads. The missing value is 60. Reset to Defaults puts 60 back in the form and does not write the file until OK.
 
 ## Monitors
 
@@ -67,7 +68,9 @@ Bubbles use the same `dt`. Each bubble's age increases and its height decreases 
 
 ### Work that is not repeated every frame
 
-- The reef source is loaded once. Each monitor caches its cover-scaled image. A mirrored monitor caches the flipped image instead of flipping during draw.
+- The reef source is loaded once. Each monitor caches its cover-scaled image, composited onto black so a later blit replaces every pixel it covers. A mirrored monitor caches the flipped image instead of flipping during draw.
+- Crevice points are scanned once on that source image. Each monitor maps the same fractions through its own picture, including a mirrored one.
+- The window is cleared only where a reef will not paint: gaps between monitors, and any monitor with scenery turned off.
 - Each fish caches its scaled frames for both facings.
 - Bubble sprites are cached on the bubble system and shared by every monitor. Each monitor still has its own emitters and its own live bubbles.
 - There is one fish list for the virtual desktop, not a separate simulation per monitor.
@@ -102,3 +105,27 @@ assets/                 reef picture and sprite sheets
 ```
 
 Tests for the saver are in `windows/tests/`. The Windows host shared with future savers is `windows/host/`.
+
+## Measured performance
+
+These figures are from one Windows 11 PC, Python 3.14.7, and pygame-ce 2.5.8, after the frame-rate, clear, and crevice-cache changes. The school used the defaults: population 26, speed 1, bubble density 1, scenery on. Fish were moved forward in simulation before timing so most of them were on screen.
+
+| Run | FPS | CPU, one core | Working set |
+| --- | --- | --- | --- |
+| Hidden 2560×1440, 60 cap, 3 s | 61.1 | 7.4% | 117 → 126 MB |
+| Hidden 2560×1440, 30 cap, 3 s | 30.0 | 4.2% | same process, already near 134 MB |
+| Hidden 2560×1440 plus 1920×1080, 60 cap | 61.0 | 7.1% | flat at 149 MB for that sample |
+| Hidden 320×240, 60 cap | 61.0 | 1.6% | flat at 111 MB for that sample |
+| Hidden 2560×1440, 60 cap, 3 min | 60.9 | 8.5% | 111, 172, 305, 337, 383, 415 MB at 30 s steps |
+| Full-screen primary 2560×1440, 60 cap, 12 s | 60.8 | 13.5% | see below |
+
+Unpaced work on the hidden 2560×1440 window was about 0.30 ms to update and 0.84 ms to draw. The first crevice scan took 0.051 s. The second monitor's lookup of the same source took under 0.001 s.
+
+30 FPS used about 4.2% of one core against 7.4% at 60 on the short hidden 1440p runs. Both held their caps. The pictures and the time-based swimming are the same. 30 FPS shows those positions less often.
+
+Limits of this measurement:
+
+- The hidden window's present cost was about 0 ms, so those runs do not include waiting for the display.
+- The full-screen sample ran in the same process after the 3 minute hidden run. Its 60.8 FPS and 13.5% CPU are for those 12 seconds. Its working set, about 358 MB with a process peak of 431 MB, is not a cold start.
+- Over 3 minutes the hidden working set was still rising at the end. Tilted sprites are cached up to 36 angles per fish, and that cache was not part of this change. A multi-hour idle was not measured.
+- The packaged `Aquarium.scr` was not the process under test. The timings are from the source run.

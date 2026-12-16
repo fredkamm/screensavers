@@ -54,7 +54,12 @@ class Scenery:
             scaled = pygame.transform.smoothscale(source, (width, height))
             if self.mirrored:
                 scaled = pygame.transform.flip(scaled, True, False)
-            self._scaled = scaled
+            # The saver used to clear to black before this blit. Baking that
+            # black in once keeps the same pixels when a later frame skips the clear.
+            baked = pygame.Surface(scaled.get_size())
+            baked.fill((0, 0, 0))
+            baked.blit(scaled, (0, 0))
+            self._scaled = baked
         return self._scaled
 
     def to_screen(self, across: float, down: float) -> tuple[float, float]:
@@ -68,6 +73,13 @@ class Scenery:
         x = (self.screen_width - image.get_width()) / 2 + picture_across * image.get_width()
         y = (self.screen_height - image.get_height()) / 2 + down * image.get_height()
         return x, y
+
+    def covers_screen(self) -> bool:
+        """Return whether the cached reef paints every pixel of this monitor."""
+        if not self.enabled:
+            return False
+        image = self.image()
+        return image.get_width() >= self.screen_width and image.get_height() >= self.screen_height
 
     def draw(self, surface: pygame.Surface) -> None:
         """Blit the cached reef, centered, behind everything else."""

@@ -12,10 +12,13 @@ DEFAULT_POPULATION = 26
 DEFAULT_SPEED = 1.0
 DEFAULT_BUBBLE_DENSITY = 1.0
 DEFAULT_SCENERY = True
+DEFAULT_FRAME_RATE = 60
+FRAME_RATES = (60, 30)
 POPULATION_RANGE = (0, 40)
 SPEED_RANGE = (0.5, 2.0)
 BUBBLE_DENSITY_RANGE = (0.0, 2.0)
-_FIELDS = ("population", "speed", "bubble_density", "scenery", "species")
+_REQUIRED = ("population", "speed", "bubble_density", "scenery", "species")
+_OPTIONAL = ("frame_rate",)
 
 
 class ValidationError(ValueError):
@@ -48,6 +51,7 @@ class AquariumSettings:
     bubble_density: float = DEFAULT_BUBBLE_DENSITY
     scenery: bool = DEFAULT_SCENERY
     species: dict[str, bool] = field(default_factory=_default_species)
+    frame_rate: int = DEFAULT_FRAME_RATE
 
     def to_dict(self) -> dict:
         """Return JSON-ready values with every species listed."""
@@ -57,6 +61,7 @@ class AquariumSettings:
             "bubble_density": self.bubble_density,
             "scenery": self.scenery,
             "species": {name: self.species[name] for name in species_names()},
+            "frame_rate": self.frame_rate,
         }
 
     @classmethod
@@ -64,11 +69,11 @@ class AquariumSettings:
         """Build settings from parsed JSON, or raise ValidationError."""
         if not isinstance(data, dict):
             raise ValidationError("Settings must be an object.")
-        unexpected = set(data) - set(_FIELDS)
+        unexpected = set(data) - set(_REQUIRED) - set(_OPTIONAL)
         if unexpected:
             name = sorted(unexpected)[0]
             raise ValidationError(f"Unrecognized setting: {name}.")
-        missing = set(_FIELDS) - set(data)
+        missing = set(_REQUIRED) - set(data)
         if missing:
             name = sorted(missing)[0]
             raise ValidationError(f"Missing setting: {name}.")
@@ -78,6 +83,7 @@ class AquariumSettings:
             bubble_density=_number(data["bubble_density"], "Bubble density", BUBBLE_DENSITY_RANGE),
             scenery=_boolean(data["scenery"], "Scenery visibility"),
             species=_species(data["species"]),
+            frame_rate=_frame_rate(data["frame_rate"]) if "frame_rate" in data else DEFAULT_FRAME_RATE,
         )
 
 
@@ -127,6 +133,12 @@ def _number(value: object, label: str, bounds: tuple[float, float]) -> float:
     if not math.isfinite(number) or number < bounds[0] or number > bounds[1]:
         raise ValidationError(f"{label} must be a number from {bounds[0]} to {bounds[1]}.")
     return number
+
+
+def _frame_rate(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value not in FRAME_RATES:
+        raise ValidationError("Frame rate must be 30 or 60.")
+    return value
 
 
 def _boolean(value: object, label: str) -> bool:

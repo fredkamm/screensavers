@@ -8,7 +8,7 @@ from bubbles import BubbleSystem
 from fish import LAYER_SIZE, LAYER_SPEED, Fish
 from layout import Region, Water, anchor_shift, display_area, mirrored_regions, population_for_area
 from scenery import Scenery
-from settings import AquariumSettings, read_settings
+from settings import DEFAULT_FRAME_RATE, AquariumSettings, read_settings
 from species import SPECIES
 from stage import world_scale
 
@@ -46,6 +46,7 @@ class AquariumApp:
         self._layout_key: tuple | None = None
         self.school: list[Fish] = []
         self.panes: list[_Pane] = []
+        self.frame_rate = DEFAULT_FRAME_RATE
 
     def start(self, screen: pygame.Surface) -> None:
         """Build one shared school and a reef for every monitor."""
@@ -96,7 +97,7 @@ class AquariumApp:
         """Draw each reef, then bubbles and fish in the usual depth order."""
         if not self.panes:
             return
-        screen.fill(BACKGROUND)
+        _clear_uncovered(screen, self.panes)
         for pane in self.panes:
             view = _monitor_view(screen, pane.region)
             if view is not None:
@@ -135,7 +136,9 @@ class AquariumApp:
             bubble_density=settings.bubble_density,
             scenery=settings.scenery,
             species=dict(settings.species),
+            frame_rate=settings.frame_rate,
         )
+        self.frame_rate = chosen.frame_rate
         self._chosen = chosen
         self._water = water
         self._layout_key = _layout_key(water)
@@ -213,6 +216,11 @@ class DisplayWatch:
             self._sync()
         self.app.update(dt)
 
+    @property
+    def frame_rate(self) -> int:
+        """Return the aquarium's saved frame rate once the scene has started."""
+        return getattr(self.app, "frame_rate", DEFAULT_FRAME_RATE)
+
     def draw(self, screen: pygame.Surface) -> None:
         self.app.draw(pygame.display.get_surface() or screen)
 
@@ -262,6 +270,64 @@ def _reuse_panes(panes: list[_Pane], water: Water, settings: AquariumSettings) -
         else:
             reused.append(_make_pane(region, settings, mirrored))
     return reused
+
+
+def _clear_uncovered(screen: pygame.Surface, panes: list[_Pane]) -> None:
+    """Paint black only where a reef will not cover the window.
+
+    A cached cover-scaled reef already paints its monitor. Gaps between
+    monitors, and monitors with scenery turned off, stay black.
+    """
+    width, height = screen.get_size()
+    pending = [(0, 0, width, height)]
+    for pane in panes:
+        if not pane.scenery.covers_screen():
+            continue
+        view = _monitor_bounds(width, height, pane.region)
+        if view is None:
+            continue
+        pending = _subtract_rect(pending, view)
+    for rect in pending:
+        screen.fill(BACKGROUND, rect)
+
+
+def _monitor_bounds(width: int, height: int, region: Region) -> tuple[int, int, int, int] | None:
+    x = max(0, region.x)
+    y = max(0, region.y)
+    view_width = min(region.width - (x - region.x), width - x)
+    view_height = min(region.height - (y - region.y), height - y)
+    if view_width <= 0 or view_height <= 0:
+        return None
+    return x, y, view_width, view_height
+
+
+def _subtract_rect(
+    rects: list[tuple[int, int, int, int]],
+    hole: tuple[int, int, int, int],
+) -> list[tuple[int, int, int, int]]:
+    """Remove one rectangle from each rectangle, keeping the visible remainder."""
+    hx, hy, hw, hh = hole
+    remaining: list[tuple[int, int, int, int]] = []
+    for x, y, w, h in rects:
+        if hw <= 0 or hh <= 0 or hx >= x + w or hy >= y + h or hx + hw <= x or hy + hh <= y:
+            remaining.append((x, y, w, h))
+            continue
+        if hx > x:
+            remaining.append((x, y, hx - x, h))
+        right = x + w
+        hole_right = hx + hw
+        if hole_right < right:
+            remaining.append((hole_right, y, right - hole_right, h))
+        overlap_left = max(x, hx)
+        overlap_right = min(right, hole_right)
+        overlap_width = overlap_right - overlap_left
+        if hy > y and overlap_width > 0:
+            remaining.append((overlap_left, y, overlap_width, hy - y))
+        bottom = y + h
+        hole_bottom = hy + hh
+        if hole_bottom < bottom and overlap_width > 0:
+            remaining.append((overlap_left, hole_bottom, overlap_width, bottom - hole_bottom))
+    return remaining
 
 
 def _monitor_view(screen: pygame.Surface, region: Region) -> pygame.Surface | None:

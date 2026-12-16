@@ -41,6 +41,54 @@ class DisplayRenderingTest(unittest.TestCase):
         self.assertEqual(screen.get_at((160, 90)), direct.get_at((160, 90)))
         self.assertEqual(len(app.panes), 1)
 
+    def test_gaps_stay_black_and_a_hidden_reef_clears_its_monitor(self) -> None:
+        screen = pygame.Surface((560, 180))
+        screen.fill((255, 0, 255))
+        app = AquariumApp(
+            AquariumSettings(population=0),
+            regions=((0, 0, 320, 180), (360, 36, 192, 108)),
+            scale_height=180,
+        )
+        app.start(screen)
+        app.draw(screen)
+        self.assertEqual(screen.get_at((340, 90))[:3], (0, 0, 0))
+        self.assertNotEqual(screen.get_at((24, 90))[:3], (255, 0, 255))
+        covered = pygame.Surface((320, 180))
+        covered.fill((255, 0, 255))
+        full = AquariumApp(AquariumSettings(population=0), regions=((0, 0, 320, 180),), scale_height=180)
+        full.start(covered)
+        full.draw(covered)
+        direct = pygame.Surface((320, 180))
+        Scenery(320, 180).draw(direct)
+        self.assertEqual(covered.get_at((0, 0)), direct.get_at((0, 0)))
+        self.assertEqual(covered.get_at((319, 179)), direct.get_at((319, 179)))
+        hidden = pygame.Surface((200, 120))
+        hidden.fill((255, 0, 255))
+        off = AquariumApp(
+            AquariumSettings(population=0, scenery=False),
+            regions=((0, 0, 200, 120),),
+            scale_height=120,
+        )
+        off.start(hidden)
+        off.draw(hidden)
+        self.assertEqual(hidden.get_at((10, 10))[:3], (0, 0, 0))
+        self.assertEqual(hidden.get_at((199, 119))[:3], (0, 0, 0))
+
+    def test_crevice_scan_is_shared_and_mirrors_with_the_reef(self) -> None:
+        from bubbles import BubbleSystem, _reef_sources
+
+        plain = Scenery(400, 225, mirrored=False)
+        flipped = Scenery(400, 225, mirrored=True)
+        self.assertIs(_reef_sources(plain), _reef_sources(flipped))
+        left = BubbleSystem(400, 225, scenery=plain)
+        right = BubbleSystem(400, 225, scenery=flipped)
+        left_reef = sorted(emitter.x for emitter in left._emitters if emitter.kind == "reef")
+        right_reef = sorted(emitter.x for emitter in right._emitters if emitter.kind == "reef")
+        self.assertGreater(len(left_reef), 0)
+        self.assertEqual(len(left_reef), len(right_reef))
+        for mouth, reflected in zip(left_reef, reversed(right_reef)):
+            self.assertAlmostEqual(mouth + reflected, 400, delta=0.05)
+
     def test_each_monitor_has_its_own_reef_and_tubes(self) -> None:
         screen = pygame.Surface((560, 180))
         app = AquariumApp(

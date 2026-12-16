@@ -7,14 +7,14 @@ First public release of an original, retro-inspired Windows aquarium screensaver
 `Aquarium.scr` is a single 64-bit executable. It is not Authenticode-signed. Windows may report an unknown publisher. Check the SHA-256 digest before copying it to `C:\Windows\System32`:
 
 ```text
-d84dcd19c1b07415b76a2272fd36c035b8c78218998993f5e964b944c5082f2c  Aquarium.scr
+4dab9b54df229a895d602d43d9c3c3b5e92410dcea0e778e464ef9101ad973dc  Aquarium.scr
 ```
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\Aquarium.scr
 ```
 
-The file built for this release is 27,924,959 bytes.
+The file built for this release is 27,927,972 bytes.
 
 ## Install
 

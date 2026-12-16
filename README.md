@@ -14,7 +14,7 @@ No GitHub release is published yet, so this catalog has no download to offer. A 
 
 A quiet, retro-inspired reef. Painted coral, ten kinds of fish, and bubbles, full screen when the computer is idle.
 
-- Ten species, with population, speed, bubbles, scenery, and per-species switches
+- Ten species, with population, speed, bubbles, scenery, frame rate (60 or 30), and per-species switches
 - One school across every monitor, fish keeping their course across the seams
 - Each display draws its own reef; alternating monitors mirror the scenery, not the fish
 

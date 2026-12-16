@@ -17,7 +17,7 @@ The development tools are a different setup. They are described in [Developing](
 Obtain `Aquarium.scr` from the v1.0.0 release assets, then confirm the checksum published with that release:
 
 ```text
-d84dcd19c1b07415b76a2272fd36c035b8c78218998993f5e964b944c5082f2c  Aquarium.scr
+4dab9b54df229a895d602d43d9c3c3b5e92410dcea0e778e464ef9101ad973dc  Aquarium.scr
 ```
 
 The same digest is stored in [`checksums/Aquarium.scr.sha256`](../checksums/Aquarium.scr.sha256) for the file built in this repository. A later rebuild produces a different file and a different digest.
@@ -53,6 +53,7 @@ Aquarium Settings controls:
 | Fish population | 0–40 | 26 |
 | Swimming speed | 0.5–2.0 | 1.0 |
 | Bubble density | 0–2.0 | 1.0 |
+| Frame rate | 30 or 60 | 60 |
 | Show reef scenery | on or off | on |
 | Each species | on or off | on |
 
@@ -64,7 +65,7 @@ Settings are stored per Windows user at:
 %LOCALAPPDATA%\Screensavers\Aquarium\settings.json
 ```
 
-That file is outside the screensaver executable. Deleting `Aquarium.scr` does not delete it. A missing or unreadable file falls back to the defaults above.
+That file is outside the screensaver executable. Deleting `Aquarium.scr` does not delete it. A missing or unreadable file falls back to the defaults above. A file written before frame rate was saved still loads, and the frame rate stays 60 until you save again.
 
 ## Uninstall
 

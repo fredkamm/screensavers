@@ -47,7 +47,7 @@ Preview embedding is unchanged by the settings dialog. `/p` parents the pygame w
 %LOCALAPPDATA%\Screensavers\Aquarium\settings.json
 ```
 
-The file is strict JSON with the keys `population`, `speed`, `bubble_density`, `scenery`, and `species`. Booleans are `true` or `false`. A file that fails validation is ignored and the built-in defaults are used. Saving replaces the file by writing a temporary file and renaming it. The screensaver does not store settings beside `Aquarium.scr`.
+The file is JSON with the keys `population`, `speed`, `bubble_density`, `scenery`, `species`, and `frame_rate`. `frame_rate` may be absent in an older file. It then means 60. Allowed values are 30 and 60. Booleans are `true` or `false`. A file that fails validation is ignored and the built-in defaults are used. Saving replaces the file by writing a temporary file and renaming it. The screensaver does not store settings beside `Aquarium.scr`.
 
 ## Tests
 

@@ -35,6 +35,7 @@ class SettingsValidationTest(unittest.TestCase):
         self.assertEqual(settings.speed, 1.0)
         self.assertEqual(settings.bubble_density, 1.0)
         self.assertTrue(settings.scenery)
+        self.assertEqual(settings.frame_rate, 60)
         self.assertEqual(set(settings.species), set(species_names()))
         self.assertTrue(all(settings.species.values()))
         self.assertEqual(len(species_names()), 10)
@@ -114,6 +115,17 @@ class SettingsValidationTest(unittest.TestCase):
             self.assertFalse(file.with_suffix(".json.tmp").exists())
             file.write_text(json.dumps({"population": 4}), encoding="utf-8")
             self.assertEqual(load_settings(file), AquariumSettings())
+
+    def test_older_settings_without_frame_rate_stay_at_60(self) -> None:
+        saved = AquariumSettings().to_dict()
+        del saved["frame_rate"]
+        loaded = AquariumSettings.from_dict(saved)
+        self.assertEqual(loaded.frame_rate, 60)
+        self.assertEqual(AquariumSettings.from_dict(_valid(frame_rate=30)).frame_rate, 30)
+        with self.assertRaises(ValidationError):
+            AquariumSettings.from_dict(_valid(frame_rate=45))
+        with self.assertRaises(ValidationError):
+            AquariumSettings.from_dict(_valid(frame_rate=True))
 
     def test_artwork_is_found_from_another_working_directory(self) -> None:
         pictures = WINDOWS / "aquarium" / "assets"
