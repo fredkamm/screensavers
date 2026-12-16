@@ -6,6 +6,7 @@ import pygame
 
 from bubbles import BubbleSystem
 from fish import Fish
+from scenery import Scenery
 from species import SPECIES
 
 FPS = 60
@@ -65,6 +66,7 @@ def main() -> None:
         pygame.mouse.set_visible(False)
         width, height = screen.get_size()
         school = create_school(width, height)
+        scenery = Scenery(width, height, enabled=True)
         bubbles = BubbleSystem(width, height, enabled=True)
         clock = pygame.time.Clock()
         running = True
@@ -80,6 +82,7 @@ def main() -> None:
                 fish.update(dt)
             bubbles.update(dt)
             screen.fill(BACKGROUND)
+            scenery.draw(screen)
             bubbles.draw(screen)
             for fish in school:
                 fish.draw(screen)
