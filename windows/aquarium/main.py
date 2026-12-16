@@ -1,10 +1,19 @@
-"""Minimal fullscreen prototype for the aquarium screensaver."""
+"""Fullscreen aquarium screensaver prototype with a school of fish."""
+
+import random
 
 import pygame
 
+from fish import Fish
+
 FPS = 60
-DEEP_BLUE = (0, 32, 64)
+BACKGROUND = (0, 0, 0)
 PRIMARY_DISPLAY = 0
+FISH_COUNT = 12
+MIN_SPEED = 50
+MAX_SPEED = 150
+MIN_SCALE = 0.6
+MAX_SCALE = 1.4
 
 
 def primary_resolution() -> tuple[int, int]:
@@ -15,8 +24,28 @@ def primary_resolution() -> tuple[int, int]:
     return sizes[PRIMARY_DISPLAY]
 
 
+def create_school(screen_width: int, screen_height: int) -> list[Fish]:
+    """Create fish spread across the screen with individual speeds and sizes."""
+    school: list[Fish] = []
+    for _ in range(FISH_COUNT):
+        speed = random.uniform(MIN_SPEED, MAX_SPEED)
+        direction = random.choice((-1, 1))
+        school.append(
+            Fish(
+                pygame.Vector2(
+                    random.uniform(0, screen_width),
+                    random.uniform(0, screen_height),
+                ),
+                pygame.Vector2(speed * direction, 0),
+                screen_width,
+                random.uniform(MIN_SCALE, MAX_SCALE),
+            )
+        )
+    return school
+
+
 def main() -> None:
-    """Open a fullscreen deep-blue window and run until Escape is pressed."""
+    """Open a fullscreen black window and swim a school of fish until Escape."""
     pygame.init()
     try:
         screen = pygame.display.set_mode(
@@ -25,18 +54,24 @@ def main() -> None:
             display=PRIMARY_DISPLAY,
         )
         pygame.mouse.set_visible(False)
+        width, height = screen.get_size()
+        school = create_school(width, height)
         clock = pygame.time.Clock()
         running = True
         while running:
+            dt = clock.tick(FPS) / 1000
             for event in pygame.event.get():
                 if event.type == pygame.QUIT or (
                     event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
                 ):
                     running = False
 
-            screen.fill(DEEP_BLUE)
+            for fish in school:
+                fish.update(dt)
+            screen.fill(BACKGROUND)
+            for fish in school:
+                fish.draw(screen)
             pygame.display.flip()
-            clock.tick(FPS)
     finally:
         pygame.quit()
 
