@@ -20,11 +20,11 @@ FOREGROUND_LAYER = 2
 LAYER_SIZE = (0.62, 0.88, 1.12)
 LAYER_SPEED = (0.70, 0.92, 1.08)
 LAYER_BRIGHTNESS = (0.58, 0.80, 1.0)
-MAX_TILT = math.radians(24)
 TILT_STEP_DEGREES = 3
 STEER_STEP = 1 / 30
 
 _phase_random = random.Random()
+_startup_span: float | None = None
 
 
 class Fish:
@@ -153,8 +153,6 @@ class Fish:
             self.acceleration = self.cruise_speed * 0.35
             self.arrival = self._sprite_width()
             self.separation = 0.12
-            self.offscreen_time = _phase_random.uniform(8.0, 40.0)
-            self._park_offscreen()
         elif motion == "curve":
             self.turn_rate = _phase_random.uniform(0.32, 0.5)
         min_y, max_y = self._habitat()
@@ -162,11 +160,10 @@ class Fish:
             self.position.y = min(max(self.position.y, min_y), max_y)
         else:
             self.position.y = min(self.position.y, self._floor_y)
-        speed = 0.0 if self.offscreen_time > 0 else self.cruise_speed
-        self.velocity.update(math.cos(self.heading) * speed, math.sin(self.heading) * speed)
+        self.offscreen_time = _startup_delay()
+        self._park_offscreen()
+        self.velocity.xy = (0, 0)
         self.target = pygame.Vector2(self.position)
-        if self.offscreen_time <= 0:
-            self._pick_target()
 
     def _steer(self, dt: float, others: list["Fish"]) -> None:
         """Ease heading and speed toward the current destination."""
@@ -386,36 +383,58 @@ class Fish:
         return math.radians(28)
 
     def _update_facing(self) -> None:
-        """Swap the mirrored sprite only after the nose has swung well past ahead."""
+        """Swap the mirrored sprite as the nose passes vertical.
+
+        The swap waits a few degrees past straight up or down, where both
+        mirrorings already point the same way, so the fish never travels
+        tail-first.
+        """
         forward = math.cos(self.heading)
-        if self.direction > 0 and forward < -0.28:
+        if self.direction > 0 and forward < -0.05:
             self.direction = -1
-        elif self.direction < 0 and forward > 0.28:
+        elif self.direction < 0 and forward > 0.05:
             self.direction = 1
         self.frames = self._directed_frames[self.direction]
 
+    def _tilt_limit(self) -> float:
+        """Return how far this species may pitch, in radians.
+
+        Open-water fish can climb and dive. The seahorse stays upright, and
+        the ray and shark keep the shallow pitch of their glide and patrol.
+        """
+        motion = self.species.motion
+        if motion == "hover":
+            return math.radians(8)
+        if motion == "glide":
+            return math.radians(14)
+        if motion == "patrol":
+            return math.radians(12)
+        return math.radians(90)
+
     def _visual_tilt(self) -> float:
-        """Return a small rotation, in radians, from this facing's level pose."""
+        """Return the screen-clockwise pitch from this sprite's level pose."""
         if self.direction > 0:
             tilt = self.heading
         else:
             tilt = _wrap_angle(self.heading - math.pi)
-        return max(-MAX_TILT, min(MAX_TILT, tilt))
+        limit = self._tilt_limit()
+        return max(-limit, min(limit, tilt))
 
     def _rotated_frames(self) -> tuple[pygame.Surface, ...]:
         """Return frames for the current tilt, rotating a bucket only once."""
+        limit = int(round(math.degrees(self._tilt_limit()) / TILT_STEP_DEGREES))
         bucket = int(round(math.degrees(self._visual_tilt()) / TILT_STEP_DEGREES))
-        bucket = max(-8, min(8, bucket))
+        bucket = max(-limit, min(limit, bucket))
         key = (self.direction, bucket)
         cached = self._rotation_cache.get(key)
         if cached is None:
-            # Positive pygame rotation is counter-clockwise. Screen y grows
-            # downward, so a positive tilt (nose down) is a negative rotation.
-            angle = -bucket * TILT_STEP_DEGREES * self.direction
+            # Tilt is already clockwise from this facing's rest heading.
+            # Pygame's positive angle is counter-clockwise for both mirrorings.
+            angle = -bucket * TILT_STEP_DEGREES
             cached = tuple(
                 pygame.transform.rotate(frame, angle) for frame in self._directed_frames[self.direction]
             )
-            if len(self._rotation_cache) > 20:
+            if len(self._rotation_cache) > 36:
                 self._rotation_cache.pop(next(iter(self._rotation_cache)))
             self._rotation_cache[key] = cached
         return cached
@@ -523,6 +542,14 @@ class Fish:
         else:
             y = min(y, self._floor_y)
         self.target.update(x, y)
+
+
+def _startup_delay() -> float:
+    """Return when this fish first enters, spread across the opening half-minute."""
+    global _startup_span
+    if _startup_span is None:
+        _startup_span = _phase_random.uniform(30.0, 45.0)
+    return _phase_random.uniform(1.0, _startup_span)
 
 
 def _retarget_fraction(motion: str) -> float:
