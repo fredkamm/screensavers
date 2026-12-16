@@ -8,7 +8,24 @@ WINDOWS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WINDOWS))
 
 from host.display import monitor_layout, window_regions
-from host.win32 import Monitor, client_size, is_window, list_monitors, virtual_screen
+from host.win32 import (
+    WS_CAPTION,
+    WS_CHILD,
+    WS_SYSMENU,
+    Monitor,
+    client_size,
+    embed_window,
+    frame_hwnd,
+    is_window,
+    list_monitors,
+    present_owned_dialog,
+    release_dialog_owner,
+    virtual_screen,
+    window_enabled,
+    window_owner,
+    window_rect,
+    window_style,
+)
 
 
 class WindowHandleTest(unittest.TestCase):
@@ -52,6 +69,129 @@ class WindowHandleTest(unittest.TestCase):
             window_regions([left, primary], origin),
             ((0, 0, 1920, 1080, ""), (1920, 120, 2560, 1440, "")),
         )
+
+
+class SettingsDialogWindowTest(unittest.TestCase):
+    def test_owned_dialog_keeps_its_frame_and_restores_the_parent(self) -> None:
+        import tkinter as tk
+
+        parent = tk.Tk()
+        parent.title("Screen Saver Settings")
+        parent.geometry("480x360+220+160")
+        dialog = tk.Toplevel(parent)
+        dialog.title("Aquarium Settings")
+        dialog.geometry("260x180")
+        parent.deiconify()
+        dialog.deiconify()
+        parent.update()
+        dialog.update()
+        parent_frame = frame_hwnd(parent.winfo_id())
+        try:
+            frame = present_owned_dialog(dialog.winfo_id(), parent_frame)
+            style = window_style(frame)
+            self.assertNotEqual(frame, parent_frame)
+            self.assertFalse(style & WS_CHILD)
+            self.assertEqual(style & WS_CAPTION, WS_CAPTION)
+            self.assertEqual(style & WS_SYSMENU, WS_SYSMENU)
+            self.assertEqual(window_owner(frame), parent_frame)
+            self.assertFalse(window_enabled(parent_frame))
+            self.assertLessEqual(_center_delta(frame, parent_frame), 8)
+            release_dialog_owner(parent_frame)
+            self.assertTrue(window_enabled(parent_frame))
+            self.assertEqual(window_owner(frame), parent_frame)
+            dialog.destroy()
+        finally:
+            parent.destroy()
+
+    def test_preview_embedding_still_removes_the_frame(self) -> None:
+        import tkinter as tk
+
+        parent = tk.Tk()
+        parent.geometry("200x120+40+40")
+        preview = tk.Toplevel(parent)
+        preview.geometry("40x30")
+        parent.update_idletasks()
+        preview.update_idletasks()
+        try:
+            preview_frame = frame_hwnd(preview.winfo_id())
+            embed_window(preview_frame, frame_hwnd(parent.winfo_id()), 80, 60)
+            preview_style = window_style(preview_frame)
+            self.assertTrue(preview_style & WS_CHILD)
+            self.assertFalse(preview_style & WS_CAPTION)
+        finally:
+            parent.destroy()
+
+    def test_configuration_handle_owns_the_settings_dialog(self) -> None:
+        import tkinter as tk
+
+        sys.path.insert(0, str(WINDOWS / "aquarium"))
+        from settings_dialog import create_settings_dialog
+
+        parent = tk.Tk()
+        parent.geometry("480x360+220+160")
+        parent.deiconify()
+        parent.update()
+        parent_frame = frame_hwnd(parent.winfo_id())
+        root = create_settings_dialog(parent_frame)
+        root.deiconify()
+        root.update()
+        try:
+            frame = frame_hwnd(root.winfo_id())
+            style = window_style(frame)
+            self.assertEqual(style & WS_CAPTION, WS_CAPTION)
+            self.assertEqual(style & WS_SYSMENU, WS_SYSMENU)
+            self.assertFalse(style & WS_CHILD)
+            self.assertEqual(window_owner(frame), parent_frame)
+            self.assertFalse(window_enabled(parent_frame))
+            self.assertLessEqual(_center_delta(frame, parent_frame), 8)
+        finally:
+            release_dialog_owner(parent_frame)
+            root.destroy()
+            parent.destroy()
+
+    def test_standalone_settings_keep_a_title_bar_and_its_buttons(self) -> None:
+        import tkinter as tk
+
+        sys.path.insert(0, str(WINDOWS / "aquarium"))
+        from settings_dialog import create_settings_dialog
+
+        root = create_settings_dialog()
+        root.deiconify()
+        root.update()
+        try:
+            frame = frame_hwnd(root.winfo_id())
+            style = window_style(frame)
+            self.assertEqual(root.title(), "Aquarium Settings")
+            self.assertEqual(style & WS_CAPTION, WS_CAPTION)
+            self.assertEqual(style & WS_SYSMENU, WS_SYSMENU)
+            self.assertFalse(style & WS_CHILD)
+            self.assertEqual(window_owner(frame), 0)
+            labels = set()
+
+            def collect(widget: tk.Misc) -> None:
+                try:
+                    labels.add(widget.cget("text"))
+                except tk.TclError:
+                    pass
+                for child in widget.winfo_children():
+                    collect(child)
+
+            collect(root)
+            self.assertTrue({"OK", "Cancel", "Reset to Defaults"} <= labels)
+        finally:
+            root.destroy()
+
+
+def _center_delta(dialog: int, owner: int) -> int:
+    dialog_box = window_rect(dialog)
+    owner_box = window_rect(owner)
+    if dialog_box is None or owner_box is None:
+        return 10_000
+    dialog_x = (dialog_box[0] + dialog_box[2]) // 2
+    dialog_y = (dialog_box[1] + dialog_box[3]) // 2
+    owner_x = (owner_box[0] + owner_box[2]) // 2
+    owner_y = (owner_box[1] + owner_box[3]) // 2
+    return max(abs(dialog_x - owner_x), abs(dialog_y - owner_y))
 
 
 if __name__ == "__main__":

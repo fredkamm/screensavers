@@ -16,6 +16,14 @@ WS_VISIBLE = 0x10000000
 WS_CLIPSIBLINGS = 0x04000000
 WS_POPUP = 0x80000000
 WS_CAPTION = 0x00C00000
+WS_SYSMENU = 0x00080000
+GWLP_HWNDPARENT = -8
+GW_OWNER = 4
+GA_ROOT = 2
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOZORDER = 0x0004
+SWP_FRAMECHANGED = 0x0020
 GWL_EXSTYLE = -20
 WS_EX_TOPMOST = 0x00000008
 WS_EX_TOOLWINDOW = 0x00000080
@@ -265,8 +273,131 @@ def cover_screen(hwnd: int, screen: Monitor) -> None:
     user32.SetForegroundWindow(hwnd)
 
 
-def own_window(child: int, owner: int) -> None:
-    """Keep a dialog with the window that opened it."""
+# Owners already disabled for a modal settings dialog. Releasing one enables it again.
+_modal_owners: set[int] = set()
+
+
+def frame_hwnd(hwnd: int) -> int:
+    """Return the top-level frame that actually owns the title bar.
+
+    Tkinter's winfo_id() is the child window inside that frame. Treating the
+    child as the dialog makes Windows reparent it into the Screen Saver
+    Settings window and drop the title bar.
+    """
+    if not is_window(hwnd):
+        return int(hwnd or 0)
+    user32 = _user32()
+    user32.GetAncestor.restype = ctypes.c_void_p
+    user32.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    frame = user32.GetAncestor(hwnd, GA_ROOT)
+    return int(frame or hwnd)
+
+
+def window_style(hwnd: int) -> int:
+    """Return the window's style bits."""
+    if not is_window(hwnd):
+        return 0
+    return int(_user32().GetWindowLongPtrW(hwnd, GWL_STYLE)) & 0xFFFFFFFF
+
+
+def window_owner(hwnd: int) -> int:
+    """Return the owner of a top-level window, or 0 when it has none."""
+    if not is_window(hwnd):
+        return 0
+    user32 = _user32()
+    user32.GetWindow.restype = ctypes.c_void_p
+    user32.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    owner = user32.GetWindow(hwnd, GW_OWNER)
+    return int(owner or 0)
+
+
+def window_enabled(hwnd: int) -> bool:
+    """Return whether the window can accept input."""
+    if not is_window(hwnd):
+        return False
+    user32 = _user32()
+    user32.IsWindowEnabled.restype = ctypes.c_bool
+    user32.IsWindowEnabled.argtypes = [ctypes.c_void_p]
+    return bool(user32.IsWindowEnabled(hwnd))
+
+
+def window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
+    """Return the window's outer rectangle as left, top, right, bottom."""
+    if not is_window(hwnd):
+        return None
+    user32 = _user32()
+    user32.GetWindowRect.restype = ctypes.c_bool
+    user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.RECT)]
+    rect = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return None
+    return int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
+
+
+def own_window(child: int, owner: int) -> int:
+    """Own a popup dialog without embedding it in the owner.
+
+    The dialog keeps its title bar, border, and close button. Returns the
+    top-level dialog handle. Preview embedding stays in embed_window.
+    """
     if not is_window(child) or not is_window(owner):
+        return int(child or 0)
+    user32 = _user32()
+    frame = frame_hwnd(child)
+    style = window_style(frame)
+    style &= ~WS_CHILD
+    style |= WS_CAPTION | WS_SYSMENU
+    user32.SetWindowLongPtrW(frame, GWL_STYLE, style)
+    user32.SetWindowLongPtrW(frame, GWLP_HWNDPARENT, owner)
+    user32.SetWindowPos(
+        frame,
+        None,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+    )
+    return frame
+
+
+def present_owned_dialog(dialog: int, owner: int) -> int:
+    """Center a modal settings dialog on its owner and keep the owner disabled."""
+    frame = own_window(dialog, owner)
+    if not is_window(frame) or not is_window(owner):
+        return frame
+    user32 = _user32()
+    dialog_rect = window_rect(frame)
+    owner_rect = window_rect(owner)
+    if dialog_rect and owner_rect:
+        left, top, right, bottom = dialog_rect
+        owner_left, owner_top, owner_right, owner_bottom = owner_rect
+        width = right - left
+        height = bottom - top
+        x = owner_left + ((owner_right - owner_left) - width) // 2
+        y = owner_top + ((owner_bottom - owner_top) - height) // 2
+        user32.SetWindowPos(frame, None, x, y, width, height, SWP_NOZORDER)
+    user32.EnableWindow.restype = ctypes.c_bool
+    user32.EnableWindow.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+    if owner not in _modal_owners:
+        user32.EnableWindow(owner, False)
+        _modal_owners.add(int(owner))
+    user32.IsWindowVisible.restype = ctypes.c_bool
+    user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
+    if user32.IsWindowVisible(frame):
+        user32.SetForegroundWindow(frame)
+    return frame
+
+
+def release_dialog_owner(owner: int) -> None:
+    """Return input to the window that opened the settings dialog."""
+    if owner not in _modal_owners:
         return
-    _user32().SetWindowLongPtrW(child, -8, owner)
+    _modal_owners.discard(int(owner))
+    if not is_window(owner):
+        return
+    user32 = _user32()
+    user32.EnableWindow.restype = ctypes.c_bool
+    user32.EnableWindow.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+    user32.EnableWindow(owner, True)
+    user32.SetForegroundWindow(owner)

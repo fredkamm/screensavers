@@ -3,7 +3,7 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from host.win32 import is_window, own_window
+from host.win32 import is_window, present_owned_dialog, release_dialog_owner
 from settings import (
     AquariumSettings,
     ValidationError,
@@ -14,14 +14,34 @@ from settings import (
 
 
 def show_settings_dialog(parent_hwnd: int | None = None, path=None) -> None:
-    """Show the settings window and wait until it closes."""
+    """Show the settings window and wait until it closes.
+
+    A handle from /c:HWND owns the dialog. The dialog stays a separate window
+    with its own title bar, and the owner can take input again when it closes.
+    With no owner, the same window opens on its own.
+    """
     root = create_settings_dialog(parent_hwnd, path)
     root.deiconify()
-    root.mainloop()
+    root.update_idletasks()
+    owner = int(parent_hwnd) if parent_hwnd and is_window(parent_hwnd) else None
+    if owner:
+        present_owned_dialog(int(root.winfo_id()), owner)
+        root.lift()
+        root.focus_force()
+    try:
+        root.mainloop()
+    finally:
+        if owner:
+            release_dialog_owner(owner)
 
 
 def create_settings_dialog(parent_hwnd: int | None = None, path=None) -> tk.Tk:
-    """Build the settings window without showing it."""
+    """Build the settings window without showing it.
+
+    When a /c owner is supplied, the dialog is owned and centered, but it is
+    not shown until show_settings_dialog reveals it. The owner link is applied
+    again after the window is visible so the title bar is included in the size.
+    """
     current = load_settings(path)
     root = tk.Tk()
     root.withdraw()
@@ -93,7 +113,7 @@ def create_settings_dialog(parent_hwnd: int | None = None, path=None) -> tk.Tk:
     root.protocol("WM_DELETE_WINDOW", root.destroy)
     root.update_idletasks()
     if parent_hwnd and is_window(parent_hwnd):
-        own_window(int(root.winfo_id()), parent_hwnd)
+        present_owned_dialog(int(root.winfo_id()), int(parent_hwnd))
     return root
 
 
