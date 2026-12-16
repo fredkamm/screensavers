@@ -1,5 +1,6 @@
-"""Fish that swim horizontally across the aquarium."""
+"""Fish that swim across the aquarium."""
 
+import math
 import random
 
 import pygame
@@ -12,7 +13,7 @@ _phase_random = random.Random()
 
 
 class Fish:
-    """An animated fish that swims and wraps horizontally."""
+    """An animated fish that drifts vertically and wraps horizontally."""
 
     _source_frames: dict[FishSpecies, tuple[pygame.Surface, ...]] = {}
 
@@ -22,6 +23,7 @@ class Fish:
         position: pygame.Vector2,
         velocity: pygame.Vector2,
         screen_width: int,
+        screen_height: int,
         scale: float = 1.0,
         animation_time: float | None = None,
     ) -> None:
@@ -29,17 +31,26 @@ class Fish:
 
         scale multiplies the species base width. Height follows the shared
         frame's aspect ratio. Frames face left unless the fish swims right.
+        screen_height keeps the vertical drift on screen.
         """
         self.species = species
         self.position = pygame.Vector2(position)
         self.velocity = pygame.Vector2(velocity)
         self.screen_width = screen_width
+        self.screen_height = screen_height
         self.scale = scale
         self.frames = self._scaled_frames(scale, faces_left=velocity.x < 0)
         if animation_time is None:
             animation_time = _phase_random.uniform(0, self._loop_duration())
         self.animation_time = animation_time
         self.frame_index = self._frame_index_at(animation_time)
+        self.swim_time = 0.0
+        self._configure_swim()
+        self.position.y = self._vertical_position()
+        self.velocity.update(
+            self.direction * self._horizontal_speed(),
+            self._vertical_velocity(),
+        )
 
     def _loop_duration(self) -> float:
         """Return the length of one swim cycle in seconds."""
@@ -77,10 +88,102 @@ class Fish:
 
     def update(self, dt: float) -> None:
         """Move for dt seconds, wrap horizontally, and advance the swim cycle."""
-        self.position += self.velocity * dt
+        previous = self.swim_time
+        self.swim_time += dt
+        self.position.x += self.direction * self._horizontal_distance(previous, self.swim_time)
         self._wrap_horizontally()
+        self.position.y = self._vertical_position()
+        self.velocity.update(
+            self.direction * self._horizontal_speed(),
+            self._vertical_velocity(),
+        )
         self.animation_time += dt
         self.frame_index = self._frame_index_at(self.animation_time)
+
+    def _configure_swim(self) -> None:
+        """Choose a private bob and a slow speed pulse that stays in range."""
+        self.direction = 1 if self.velocity.x >= 0 else -1
+        self.cruise_speed = abs(self.velocity.x)
+        available = min(
+            self.cruise_speed - self.species.min_speed,
+            self.species.max_speed - self.cruise_speed,
+        )
+        self.speed_variation = max(0.0, min(available, self.cruise_speed * 0.12))
+        self.speed_frequency = _phase_random.uniform(0.16, 0.38)
+        self.speed_phase = _phase_random.uniform(0, math.tau)
+
+        min_y, max_y = self._vertical_limits()
+        room = max(0.0, min(self.position.y - min_y, max_y - self.position.y))
+        desired = self.frames[0].get_height() * _phase_random.uniform(0.1, 0.28)
+        amplitude = min(desired, room)
+        share = _phase_random.uniform(0.35, 0.65)
+        self.bob_amplitudes = (amplitude * share, amplitude * (1.0 - share))
+        self.bob_frequencies = (
+            _phase_random.uniform(0.28, 0.52),
+            _phase_random.uniform(0.11, 0.22),
+        )
+        self.bob_phases = (
+            _phase_random.uniform(0, math.tau),
+            _phase_random.uniform(0, math.tau),
+        )
+        offset = self._vertical_offset(0.0)
+        low = min_y + amplitude
+        high = max_y - amplitude
+        if low > high:
+            self.bob_amplitudes = (0.0, 0.0)
+            self.rest_y = (min_y + max_y) / 2
+        else:
+            self.rest_y = min(max(self.position.y - offset, low), high)
+
+    def _vertical_limits(self) -> tuple[float, float]:
+        """Return the center y range that keeps the sprite fully on screen."""
+        half_height = max(frame.get_height() for frame in self.frames) / 2
+        if self.screen_height <= half_height * 2:
+            middle = self.screen_height / 2
+            return middle, middle
+        return half_height, self.screen_height - half_height
+
+    def _vertical_offset(self, time: float) -> float:
+        """Return the combined sine drift, in pixels, at time."""
+        return (
+            self.bob_amplitudes[0]
+            * math.sin(self.bob_phases[0] + time * self.bob_frequencies[0])
+            + self.bob_amplitudes[1]
+            * math.sin(self.bob_phases[1] + time * self.bob_frequencies[1])
+        )
+
+    def _vertical_position(self) -> float:
+        """Return a bounded center y for the current swim time."""
+        min_y, max_y = self._vertical_limits()
+        y = self.rest_y + self._vertical_offset(self.swim_time)
+        return min(max(y, min_y), max_y)
+
+    def _vertical_velocity(self) -> float:
+        """Return the vertical speed, in pixels per second, at the current time."""
+        return (
+            self.bob_amplitudes[0]
+            * self.bob_frequencies[0]
+            * math.cos(self.bob_phases[0] + self.swim_time * self.bob_frequencies[0])
+            + self.bob_amplitudes[1]
+            * self.bob_frequencies[1]
+            * math.cos(self.bob_phases[1] + self.swim_time * self.bob_frequencies[1])
+        )
+
+    def _horizontal_speed(self) -> float:
+        """Return the cruising speed eased by a slow sine, in pixels per second."""
+        wave = math.sin(self.speed_phase + self.swim_time * self.speed_frequency)
+        return self.cruise_speed + self.speed_variation * wave
+
+    def _horizontal_distance(self, start: float, end: float) -> float:
+        """Return pixels traveled from start to end at the eased cruising speed."""
+        elapsed = end - start
+        omega = self.speed_frequency
+        if omega == 0:
+            return self.cruise_speed * elapsed
+        return self.cruise_speed * elapsed + self.speed_variation / omega * (
+            math.cos(self.speed_phase + omega * start)
+            - math.cos(self.speed_phase + omega * end)
+        )
 
     def draw(self, surface: pygame.Surface) -> None:
         """Blit the current animation frame centered on the fish position."""

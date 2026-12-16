@@ -45,6 +45,7 @@ def create_school(screen_width: int, screen_height: int) -> list[Fish]:
                 ),
                 pygame.Vector2(speed * direction, 0),
                 screen_width,
+                screen_height,
                 random.uniform(MIN_SCALE, MAX_SCALE),
             )
         )
