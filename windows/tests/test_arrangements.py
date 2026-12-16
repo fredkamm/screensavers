@@ -10,12 +10,15 @@ sys.path.insert(0, str(WINDOWS / "aquarium"))
 
 import pygame
 
+from bubbles import BubbleSystem
 from engine import AquariumApp, DisplayWatch, _fill_roster
+from fish import Fish
 from host.display import window_regions
 from host.win32 import Monitor
-from layout import REFERENCE_POPULATION, Water, anchor_shift, display_area, population_for_area
+from layout import REFERENCE_POPULATION, Region, Water, anchor_shift, display_area, mirrored_regions, population_for_area
+from scenery import Scenery
 from settings import AquariumSettings
-from species import SPECIES
+from species import SPECIES, YELLOW_TANG
 
 SOURCE = (1672, 941)
 
@@ -125,6 +128,26 @@ class ArrangementTest(unittest.TestCase):
         self.assertTrue(_has_open_crossing(four))
         self.assertTrue(_has_open_crossing(six))
 
+    def test_reefs_alternate_by_desktop_position(self) -> None:
+        self.assertEqual(mirrored_regions((Region(0, 0, 10, 10, "only"),)), (False,))
+        sideways = (
+            Region(500, 0, 100, 80, "right"),
+            Region(0, 10, 100, 80, "left"),
+            Region(250, 0, 100, 80, "middle"),
+        )
+        self.assertEqual(mirrored_regions(sideways), (False, False, True))
+        listed_backwards = (Region(400, 0, 80, 60, "right"), Region(0, 0, 80, 60, "left"))
+        self.assertEqual(mirrored_regions(listed_backwards), (True, False))
+        stacked = (
+            Region(0, 200, 10, 10, "lower"),
+            Region(0, 0, 10, 10, "upper"),
+            Region(0, 400, 10, 10, "lowest"),
+        )
+        self.assertEqual(mirrored_regions(stacked), (True, False, False))
+        six = tuple(Region(index * 100, 0, 80, 60, str(index)) for index in range(6))
+        flags = mirrored_regions(six)
+        self.assertEqual(flags, (False, True, False, True, False, True))
+
     def test_disconnecting_a_monitor_moves_fish_with_a_survivor(self) -> None:
         before = Water.from_rects(FOUR)
         after = Water.from_rects(
@@ -226,6 +249,65 @@ class ArrangementRuntimeTest(unittest.TestCase):
         watch.update(1)
         self.assertEqual(len(app.panes), 1)
         watch.stop()
+
+    def test_alternating_reefs_mirror_the_picture_and_the_bubble_sources(self) -> None:
+        plain = Scenery(320, 180, mirrored=False)
+        flipped = Scenery(320, 180, mirrored=True)
+        original = plain.image()
+        mirror = flipped.image()
+        self.assertIs(flipped.image(), mirror)
+        sample_x, sample_y = 12, 40
+        self.assertEqual(original.get_at((sample_x, sample_y)), mirror.get_at((mirror.get_width() - 1 - sample_x, sample_y)))
+        self.assertNotEqual(original.get_at((sample_x, sample_y)), mirror.get_at((sample_x, sample_y)))
+        across, down = plain.to_screen(0.2, 0.7)
+        reflected, down_again = flipped.to_screen(0.2, 0.7)
+        self.assertAlmostEqual(across + reflected, 320, delta=0.01)
+        self.assertAlmostEqual(down, down_again, delta=0.01)
+        left = BubbleSystem(320, 180, scenery=plain)
+        right = BubbleSystem(320, 180, scenery=flipped)
+        self.assertEqual(left._cap, right._cap)
+        left_tubes = sorted(emitter.x for emitter in left._emitters if emitter.kind == "tube")
+        right_tubes = sorted(emitter.x for emitter in right._emitters if emitter.kind == "tube")
+        self.assertGreater(len(left_tubes), 0)
+        self.assertEqual(len(left_tubes), len(right_tubes))
+        for mouth, reflected_mouth in zip(left_tubes, reversed(right_tubes)):
+            self.assertAlmostEqual(mouth + reflected_mouth, 320, delta=0.05)
+
+    def test_a_fish_keeps_its_course_onto_a_mirrored_monitor(self) -> None:
+        rects = ((400, 0, 400, 300, "right"), (0, 0, 400, 300, "left"))
+        screen = pygame.Surface((800, 300))
+        app = AquariumApp(AquariumSettings(population=0), regions=rects)
+        app.start(screen)
+        by_name = {pane.region.name: pane for pane in app.panes}
+        self.assertFalse(by_name["left"].scenery.mirrored)
+        self.assertTrue(by_name["right"].scenery.mirrored)
+        fish = Fish(
+            YELLOW_TANG,
+            pygame.Vector2(360, 120),
+            pygame.Vector2(120, 0),
+            800,
+            300,
+            scale=0.6,
+            water=app._water,
+        )
+        fish.offscreen_time = 0
+        fish._has_entered = True
+        fish.position.update(360, 120)
+        fish.heading = 0
+        fish.direction = 1
+        fish.frames = fish._directed_frames[1]
+        fish.velocity.update(fish.cruise_speed, 0)
+        fish.target.update(620, 120)
+        started = fish.animation_time
+        fish.update(0.35, [])
+        self.assertGreater(fish.position.x, 400)
+        self.assertEqual(fish.offscreen_time, 0)
+        self.assertEqual(fish.direction, 1)
+        self.assertIs(fish.frames, fish._directed_frames[1])
+        self.assertGreater(fish.velocity.x, 0)
+        self.assertLess(abs(fish.heading), 0.35)
+        self.assertGreater(fish.animation_time, started)
+        app.stop()
 
 
 def _small_six() -> tuple:

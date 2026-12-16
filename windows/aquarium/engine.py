@@ -6,7 +6,7 @@ import pygame
 
 from bubbles import BubbleSystem
 from fish import LAYER_SIZE, LAYER_SPEED, Fish
-from layout import Region, Water, anchor_shift, display_area, population_for_area
+from layout import Region, Water, anchor_shift, display_area, mirrored_regions, population_for_area
 from scenery import Scenery
 from settings import AquariumSettings, read_settings
 from species import SPECIES
@@ -142,7 +142,10 @@ class AquariumApp:
         self._scale_height = scale_height
         if build_school:
             self.school = create_school(water, chosen, scale_height)
-        self.panes = [_make_pane(region, chosen) for region in water.regions]
+        self.panes = [
+            _make_pane(region, chosen, mirrored)
+            for region, mirrored in zip(water.regions, mirrored_regions(water.regions), strict=True)
+        ]
 
 
 def create_school(water: Water, settings: AquariumSettings | None = None, scale_height: int | None = None) -> list[Fish]:
@@ -233,8 +236,8 @@ def _layout_key(water: Water) -> tuple:
     )
 
 
-def _make_pane(region: Region, settings: AquariumSettings) -> _Pane:
-    scenery = Scenery(region.width, region.height, enabled=settings.scenery)
+def _make_pane(region: Region, settings: AquariumSettings, mirrored: bool = False) -> _Pane:
+    scenery = Scenery(region.width, region.height, enabled=settings.scenery, mirrored=mirrored)
     bubbles = BubbleSystem(
         region.width,
         region.height,
@@ -248,14 +251,16 @@ def _make_pane(region: Region, settings: AquariumSettings) -> _Pane:
 def _reuse_panes(panes: list[_Pane], water: Water, settings: AquariumSettings) -> list[_Pane]:
     """Keep a monitor's reef and bubbles when that display is still the same size."""
     by_name = {pane.region.name: pane for pane in panes if pane.region.name}
+    flags = mirrored_regions(water.regions)
     reused: list[_Pane] = []
-    for region in water.regions:
+    for region, mirrored in zip(water.regions, flags, strict=True):
         pane = by_name.get(region.name) if region.name else None
-        if pane is not None and pane.region.width == region.width and pane.region.height == region.height:
+        same_picture = pane is not None and pane.scenery.mirrored == mirrored
+        if same_picture and pane.region.width == region.width and pane.region.height == region.height:
             pane.region = region
             reused.append(pane)
         else:
-            reused.append(_make_pane(region, settings))
+            reused.append(_make_pane(region, settings, mirrored))
     return reused
 
 

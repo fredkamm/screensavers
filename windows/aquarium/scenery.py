@@ -12,9 +12,20 @@ class Scenery:
 
     _source: pygame.Surface | None = None
 
-    def __init__(self, screen_width: int, screen_height: int, enabled: bool = True) -> None:
-        """Prepare a background for a screen of the given size."""
+    def __init__(
+        self,
+        screen_width: int,
+        screen_height: int,
+        enabled: bool = True,
+        mirrored: bool = False,
+    ) -> None:
+        """Prepare a background for a screen of the given size.
+
+        mirrored flips the reef left to right once, when the scaled picture is
+        first built. Later draws reuse that surface.
+        """
         self.enabled = enabled
+        self.mirrored = mirrored
         self.screen_width = screen_width
         self.screen_height = screen_height
         self._scaled: pygame.Surface | None = None
@@ -40,13 +51,21 @@ class Scenery:
             )
             width = max(1, round(source.get_width() * scale))
             height = max(1, round(source.get_height() * scale))
-            self._scaled = pygame.transform.smoothscale(source, (width, height))
+            scaled = pygame.transform.smoothscale(source, (width, height))
+            if self.mirrored:
+                scaled = pygame.transform.flip(scaled, True, False)
+            self._scaled = scaled
         return self._scaled
 
     def to_screen(self, across: float, down: float) -> tuple[float, float]:
-        """Map a point in the reef picture, from 0 to 1, onto the screen."""
+        """Map a point in the reef picture, from 0 to 1, onto the screen.
+
+        across is measured on the original picture. A mirrored reef places
+        that point on the opposite side.
+        """
         image = self.image()
-        x = (self.screen_width - image.get_width()) / 2 + across * image.get_width()
+        picture_across = 1.0 - across if self.mirrored else across
+        x = (self.screen_width - image.get_width()) / 2 + picture_across * image.get_width()
         y = (self.screen_height - image.get_height()) / 2 + down * image.get_height()
         return x, y
 

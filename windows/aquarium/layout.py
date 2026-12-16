@@ -181,6 +181,20 @@ class Water:
         return False
 
 
+def mirrored_regions(regions: tuple[Region, ...] | list[Region]) -> tuple[bool, ...]:
+    """Return which monitors show a mirrored reef, in the given list order.
+
+    Displays are ordered from left to right, and from top to bottom when they
+    share an x position. The first keeps the original picture. Each next one
+    alternates, for any number of monitors.
+    """
+    order = sorted(range(len(regions)), key=lambda index: (regions[index].x, regions[index].y, regions[index].name))
+    mirrored = [False] * len(regions)
+    for place, index in enumerate(order):
+        mirrored[index] = place % 2 == 1
+    return tuple(mirrored)
+
+
 def display_area(rects) -> int:
     """Return the pixel area of the monitors themselves, ignoring gaps between them."""
     return sum(region.width * region.height for region in Water.from_rects(rects).regions)

@@ -51,14 +51,17 @@ class DisplayRenderingTest(unittest.TestCase):
         app.start(screen)
         app.draw(screen)
         self.assertGreater(_brightness(screen.get_at((24, 90))), 8)
-        self.assertGreater(_brightness(screen.get_at((400, 80))), 8)
+        self.assertGreater(_brightness(screen.get_at((400, 120))), 8)
         self.assertEqual(_brightness(screen.get_at((340, 90))), 0)
         self.assertNotEqual(app.panes[0].scenery.image().get_size(), app.panes[1].scenery.image().get_size())
         for pane in app.panes:
             tubes = [emitter for emitter in pane.bubbles._emitters if emitter.kind == "tube"]
             self.assertGreaterEqual(len(tubes), 1)
             self.assertTrue(all(0 <= emitter.x <= pane.region.width for emitter in tubes))
-            self.assertLess(min(emitter.x for emitter in tubes), pane.region.width * 0.35)
+            if pane.scenery.mirrored:
+                self.assertGreater(max(emitter.x for emitter in tubes), pane.region.width * 0.65)
+            else:
+                self.assertLess(min(emitter.x for emitter in tubes), pane.region.width * 0.35)
             self.assertEqual(len(pane.bubbles._bubbles), 0)
 
     def test_a_fish_crosses_a_seam_without_leaving_or_turning_around(self) -> None:
