@@ -1,26 +1,34 @@
-"""Fish that swim across the aquarium."""
+"""Fish that steer through the aquarium.
+
+The screen is the viewer's field of view. Fish swim past the left, right,
+and upper edges, wait out of sight, and come back on a new course. The
+sand is the one solid boundary.
+"""
 
 import math
 import random
 
 import pygame
 
+from scenery import Scenery
 from species import FishSpecies
 
 CROP_MIN_ALPHA = 16
-MIN_TURN_INTERVAL = 12.0
-MAX_TURN_INTERVAL = 30.0
-MIN_TURN_DURATION = 1.8
-MAX_TURN_DURATION = 3.2
-CRUISING = "cruising"
-DECELERATING = "decelerating"
-ACCELERATING = "accelerating"
+BACKGROUND_LAYER = 0
+MIDDLE_LAYER = 1
+FOREGROUND_LAYER = 2
+LAYER_SIZE = (0.62, 0.88, 1.12)
+LAYER_SPEED = (0.70, 0.92, 1.08)
+LAYER_BRIGHTNESS = (0.58, 0.80, 1.0)
+MAX_TILT = math.radians(24)
+TILT_STEP_DEGREES = 3
+STEER_STEP = 1 / 30
 
 _phase_random = random.Random()
 
 
 class Fish:
-    """An animated fish that drifts vertically and wraps horizontally."""
+    """An animated fish that steers toward its own destinations."""
 
     _source_frames: dict[FishSpecies, tuple[pygame.Surface, ...]] = {}
 
@@ -32,13 +40,14 @@ class Fish:
         screen_width: int,
         screen_height: int,
         scale: float = 1.0,
+        layer: int = MIDDLE_LAYER,
         animation_time: float | None = None,
     ) -> None:
         """Create a fish at position moving by velocity, in pixels per second.
 
         scale multiplies the species base width. Height follows the shared
         frame's aspect ratio. Frames face left unless the fish swims right.
-        screen_height keeps the vertical drift on screen.
+        layer is the depth band: distant fish are smaller, slower, and dimmer.
         """
         self.species = species
         self.position = pygame.Vector2(position)
@@ -46,23 +55,23 @@ class Fish:
         self.screen_width = screen_width
         self.screen_height = screen_height
         self.scale = scale
+        self.layer = layer
+        self.brightness = LAYER_BRIGHTNESS[layer]
         self.direction = 1 if velocity.x >= 0 else -1
+        self.heading = math.atan2(velocity.y, velocity.x) if velocity.length_squared() else (
+            0.0 if self.direction > 0 else math.pi
+        )
         self._directed_frames = {
             -1: self._scaled_frames(scale, faces_left=True),
             1: self._scaled_frames(scale, faces_left=False),
         }
         self.frames = self._directed_frames[self.direction]
+        self._rotation_cache: dict[tuple[int, int], tuple[pygame.Surface, ...]] = {}
         if animation_time is None:
             animation_time = _phase_random.uniform(0, self._loop_duration())
         self.animation_time = animation_time
         self.frame_index = self._frame_index_at(animation_time)
-        self.swim_time = 0.0
         self._configure_swim()
-        self.position.y = self._vertical_position()
-        self.velocity.update(
-            self.direction * self._horizontal_speed(),
-            self._vertical_velocity(),
-        )
 
     def _loop_duration(self) -> float:
         """Return the length of one swim cycle in seconds."""
@@ -88,304 +97,465 @@ class Fish:
         """Scale every shared frame once, flipping copies that swim right."""
         source_frames = self.load_frames(self.species)
         source_width, source_height = source_frames[0].get_size()
-        width = round(self.species.base_width * scale)
-        height = round(width * source_height / source_width)
+        width = max(1, round(self.species.base_width * scale))
+        height = max(1, round(width * source_height / source_width))
         scaled = tuple(
-            pygame.transform.smoothscale(frame, (width, height))
+            _dim(pygame.transform.smoothscale(frame, (width, height)), self.brightness)
             for frame in source_frames
         )
         if faces_left:
             return scaled
         return tuple(pygame.transform.flip(frame, True, False) for frame in scaled)
 
-    def update(self, dt: float) -> None:
-        """Move for dt seconds, wrap horizontally, and advance the swim cycle."""
+    def update(self, dt: float, others: list["Fish"] | None = None) -> None:
+        """Steer for dt seconds and advance the swim cycle."""
+        if dt <= 0:
+            return
+        self.animation_time += dt
+        self.frame_index = self._frame_index_at(self.animation_time)
         if self.offscreen_time > 0:
             self.offscreen_time -= dt
             if self.offscreen_time > 0:
-                self.animation_time += dt
-                self.frame_index = self._frame_index_at(self.animation_time)
                 return
             dt = -self.offscreen_time
-            self.offscreen_time = 0
+            self.offscreen_time = 0.0
             self._place_at_entry()
-        previous = self.swim_time
-        self.swim_time += dt
-        self._advance_horizontal(previous, self.swim_time)
-        self._wrap_horizontally()
-        self.position.y = self._vertical_position()
-        self.velocity.update(
-            self.direction * self._horizontal_speed() * self._turn_factor(),
-            self._vertical_velocity(),
-        )
-        self.animation_time += dt
-        self.frame_index = self._frame_index_at(self.animation_time)
+        remaining = min(dt, 1.0)
+        while remaining > 1e-6 and self.offscreen_time <= 0:
+            step = min(remaining, STEER_STEP)
+            self._steer(step, others or ())
+            remaining -= step
 
     def _configure_swim(self) -> None:
-        """Choose a private bob, a slow speed pulse, and a turn timer."""
-        self.cruise_speed = abs(self.velocity.x)
-        self.offscreen_time = 0.0
-        self.away_time = 0.0
-        self.turn_state = CRUISING
-        self.turn_elapsed = 0.0
-        self.turn_duration = _phase_random.uniform(MIN_TURN_DURATION, MAX_TURN_DURATION)
-        self.time_until_turn = _phase_random.uniform(MIN_TURN_INTERVAL, MAX_TURN_INTERVAL)
-        available = min(
-            self.cruise_speed - self.species.min_speed,
-            self.species.max_speed - self.cruise_speed,
-        )
-        self.speed_variation = max(0.0, min(available, self.cruise_speed * 0.12))
-        self.speed_frequency = _phase_random.uniform(0.16, 0.38)
-        self.speed_phase = _phase_random.uniform(0, math.tau)
-
-        min_y, max_y = self._vertical_limits()
-        room = max(0.0, min(self.position.y - min_y, max_y - self.position.y))
-        desired = self.frames[0].get_height() * _phase_random.uniform(0.1, 0.28)
-        amplitude = min(desired, room)
-        share = _phase_random.uniform(0.35, 0.65)
-        self.bob_amplitudes = (amplitude * share, amplitude * (1.0 - share))
-        self.bob_frequencies = (
-            _phase_random.uniform(0.28, 0.52),
-            _phase_random.uniform(0.11, 0.22),
-        )
-        self.bob_phases = (
-            _phase_random.uniform(0, math.tau),
-            _phase_random.uniform(0, math.tau),
-        )
-        offset = self._vertical_offset(0.0)
-        low = min_y + amplitude
-        high = max_y - amplitude
-        if low > high:
-            self.bob_amplitudes = (0.0, 0.0)
-            self.rest_y = (min_y + max_y) / 2
-        else:
-            self.rest_y = min(max(self.position.y - offset, low), high)
-        self._apply_motion()
-
-    def _apply_motion(self) -> None:
-        """Retune bob and speed for a species without changing the cruise path."""
+        """Choose a preferred speed, a turn rate, and the first destination."""
         motion = self.species.motion
-        if motion == "cruise":
-            return
-        peak = self.cruise_speed
-        min_y, max_y = self._vertical_limits()
-        room = max(0.0, (max_y - min_y) / 2)
-        height = self.frames[0].get_height()
-        total = self.bob_amplitudes[0] + self.bob_amplitudes[1]
-        share = self.bob_amplitudes[0] / total if total else 0.5
+        self.cruise_speed = max(1.0, abs(self.velocity.x))
+        self.offscreen_time = 0.0
+        self._exit_edge: str | None = None
+        self._floor_y = self._compute_floor_y()
+        self.turn_rate = _phase_random.uniform(0.45, 0.75)
+        self.acceleration = self.cruise_speed * 0.85
+        self.arrival = max(24.0, self._sprite_width() * 0.65)
+        self.separation = 0.9
         if motion == "hover":
-            self.cruise_speed = peak * 0.55
-            self.speed_variation = peak * 0.45
-            self.speed_frequency *= 0.5
-            amplitude = min(height * 0.9, room)
-            frequency_scale = 0.55
-            self.time_until_turn *= 1.6
+            self.cruise_speed *= 0.55
+            self.turn_rate = _phase_random.uniform(0.7, 1.05)
+            self.acceleration = self.cruise_speed * 0.5
+            self.arrival = max(18.0, self._sprite_height() * 0.7)
+            self.separation = 0.35
         elif motion == "glide":
-            self.speed_variation = min(self.speed_variation, peak * 0.05)
-            self.speed_frequency *= 0.65
-            amplitude = min(max(height * 0.8, (max_y - min_y) * 0.28), room)
-            frequency_scale = 0.35
-            self.time_until_turn *= 1.5
-            self.turn_duration *= 1.25
+            self.turn_rate = _phase_random.uniform(0.22, 0.38)
+            self.acceleration = self.cruise_speed * 0.45
+            self.arrival = self._sprite_width() * 0.9
+            self.separation = 0.4
         elif motion == "patrol":
-            self.speed_variation = min(self.speed_variation, peak * 0.04)
-            amplitude = min(height * 0.045, room)
-            frequency_scale = 0.45
-            self.time_until_turn = math.inf
-            self.away_time = 45.0 + (self.speed_phase / math.tau) * 45.0
-            self.offscreen_time = 8.0 + (self.bob_phases[1] / math.tau) * 40.0
-        else:
-            self.speed_variation = min(self.speed_variation, peak * 0.08)
-            self.speed_frequency *= 0.75
-            amplitude = min(height * 0.55, room)
-            frequency_scale = 0.5
-        self.bob_frequencies = (
-            self.bob_frequencies[0] * frequency_scale,
-            self.bob_frequencies[1] * frequency_scale,
-        )
-        self.bob_amplitudes = (amplitude * share, amplitude * (1.0 - share))
-        offset = self._vertical_offset(0.0)
-        low = min_y + amplitude
-        high = max_y - amplitude
-        if low > high:
-            self.bob_amplitudes = (0.0, 0.0)
-            self.rest_y = (min_y + max_y) / 2
-        else:
-            self.rest_y = min(max(self.position.y - offset, low), high)
-        if motion == "patrol":
+            self.turn_rate = _phase_random.uniform(0.12, 0.22)
+            self.acceleration = self.cruise_speed * 0.35
+            self.arrival = self._sprite_width()
+            self.separation = 0.12
+            self.offscreen_time = _phase_random.uniform(8.0, 40.0)
             self._park_offscreen()
+        elif motion == "curve":
+            self.turn_rate = _phase_random.uniform(0.32, 0.5)
+        min_y, max_y = self._habitat()
+        if motion in {"hover", "glide", "patrol"}:
+            self.position.y = min(max(self.position.y, min_y), max_y)
+        else:
+            self.position.y = min(self.position.y, self._floor_y)
+        speed = 0.0 if self.offscreen_time > 0 else self.cruise_speed
+        self.velocity.update(math.cos(self.heading) * speed, math.sin(self.heading) * speed)
+        self.target = pygame.Vector2(self.position)
+        if self.offscreen_time <= 0:
+            self._pick_target()
 
-    def _vertical_limits(self) -> tuple[float, float]:
-        """Return the center y range that keeps the sprite fully on screen."""
-        half_height = max(frame.get_height() for frame in self.frames) / 2
-        if self.screen_height <= half_height * 2:
-            middle = self.screen_height / 2
-            return middle, middle
-        full_min = half_height
-        full_max = self.screen_height - half_height
-        span = full_max - full_min
-        min_y = full_min + span * self.species.depth_min
-        max_y = full_min + span * self.species.depth_max
-        if min_y > max_y:
-            middle = (full_min + full_max) / 2
-            return middle, middle
-        return min_y, max_y
+    def _steer(self, dt: float, others: list["Fish"]) -> None:
+        """Ease heading and speed toward the current destination."""
+        if (
+            not self._target_is_exit()
+            and self.position.distance_to(self.target) < self.arrival * _retarget_fraction(self.species.motion)
+        ):
+            self._pick_target()
+        desired_heading = self._desired_heading(others)
+        turn = _wrap_angle(desired_heading - self.heading)
+        limit = self.turn_rate * dt
+        self.heading += max(-limit, min(limit, turn))
+        self.heading = _wrap_angle(self.heading)
+        self._update_facing()
 
-    def _vertical_offset(self, time: float) -> float:
-        """Return the combined sine drift, in pixels, at time."""
-        return (
-            self.bob_amplitudes[0]
-            * math.sin(self.bob_phases[0] + time * self.bob_frequencies[0])
-            + self.bob_amplitudes[1]
-            * math.sin(self.bob_phases[1] + time * self.bob_frequencies[1])
+        desired_speed = self._desired_speed()
+        speed = self.velocity.length()
+        speed_step = self.acceleration * dt
+        speed += max(-speed_step, min(speed_step, desired_speed - speed))
+        speed = max(0.0, speed)
+        self.velocity.update(math.cos(self.heading) * speed, math.sin(self.heading) * speed)
+        self.position += self.velocity * dt
+        self._respect_bounds()
+
+    def _desired_heading(self, others: list["Fish"]) -> float:
+        """Blend the destination with a gentle push away from nearby fish."""
+        to_target = self.target - self.position
+        if to_target.length_squared() < 1:
+            course = self.heading
+        else:
+            course = math.atan2(to_target.y, to_target.x)
+        avoid = self._separation_heading(others)
+        if avoid is None:
+            return course
+        return _mix_angle(course, avoid, 0.32 * self.separation)
+
+    def _separation_heading(self, others: list["Fish"]) -> float | None:
+        """Return a heading that eases this fish out of an overlap."""
+        push = pygame.Vector2()
+        reach = self._body_radius()
+        for other in others:
+            if other is self or other.offscreen_time > 0 or other.layer != self.layer:
+                continue
+            offset = self.position - other.position
+            distance = offset.length()
+            if distance < 1:
+                offset = pygame.Vector2(1, 0)
+                distance = 1
+            limit = reach + other._body_radius()
+            if distance < limit:
+                push += offset * ((limit - distance) / distance)
+        if push.length_squared() < 1:
+            return None
+        return math.atan2(push.y, push.x)
+
+    def _desired_speed(self) -> float:
+        """Slow gently near a destination. Departures and glides keep speed."""
+        motion = self.species.motion
+        if motion in {"patrol", "glide"} or self._target_is_exit():
+            return self.cruise_speed
+        distance = self.position.distance_to(self.target)
+        if distance >= self.arrival:
+            return self.cruise_speed
+        fraction = distance / self.arrival
+        if motion == "hover":
+            return self.cruise_speed * (0.12 + 0.88 * fraction)
+        return self.cruise_speed * (0.58 + 0.42 * fraction)
+
+    def _pick_target(self) -> None:
+        """Choose a destination, sometimes beyond the view so the fish can leave."""
+        motion = self.species.motion
+        min_y, max_y = self._habitat()
+        forward = 1.0 if math.cos(self.heading) >= 0 else -1.0
+        if motion == "patrol":
+            rise = self.screen_height * _phase_random.uniform(-0.03, 0.03)
+            y = min(max(self.position.y + rise, min_y), max_y)
+            self._target_past_side(forward, y)
+            return
+        if motion == "glide":
+            y = self.position.y + self.screen_height * _phase_random.uniform(-0.045, 0.045)
+            self._target_past_side(forward, min(max(y, min_y), max_y))
+            return
+        if motion == "hover":
+            if _phase_random.random() < 0.2:
+                self._target_past_side(forward, min(max(self.position.y, min_y), max_y))
+                return
+            distance = _phase_random.uniform(0.45, 1.1) * self._sprite_height()
+            horizontal = forward * distance * _phase_random.uniform(0.05, 0.45)
+            vertical = distance * _phase_random.uniform(-1.0, 1.0)
+            self._place_target(
+                self.position.x + horizontal,
+                self.position.y + vertical,
+                min_y,
+                max_y,
+                confine=True,
+            )
+            return
+        if _phase_random.random() < (0.42 if motion == "curve" else 0.36):
+            self._target_open_exit(forward)
+            return
+        if _phase_random.random() < (0.18 if motion == "curve" else 0.14):
+            forward *= -1
+        distance = self.screen_width * _phase_random.uniform(0.22, 0.55)
+        rise = distance * math.tan(math.radians(34 if motion == "curve" else 26))
+        vertical = _phase_random.uniform(-rise, rise)
+        self._place_target(
+            self.position.x + forward * distance,
+            self.position.y + vertical,
+            min_y,
+            max_y,
+            confine=False,
         )
 
-    def _vertical_position(self) -> float:
-        """Return a bounded center y for the current swim time."""
-        min_y, max_y = self._vertical_limits()
-        y = self.rest_y + self._vertical_offset(self.swim_time)
-        return min(max(y, min_y), max_y)
-
-    def _vertical_velocity(self) -> float:
-        """Return the vertical speed, in pixels per second, at the current time."""
-        return (
-            self.bob_amplitudes[0]
-            * self.bob_frequencies[0]
-            * math.cos(self.bob_phases[0] + self.swim_time * self.bob_frequencies[0])
-            + self.bob_amplitudes[1]
-            * self.bob_frequencies[1]
-            * math.cos(self.bob_phases[1] + self.swim_time * self.bob_frequencies[1])
-        )
-
-    def _horizontal_speed(self) -> float:
-        """Return the cruising speed eased by a slow sine, in pixels per second."""
-        wave = math.sin(self.speed_phase + self.swim_time * self.speed_frequency)
-        return self.cruise_speed + self.speed_variation * wave
-
-    def _turn_factor(self) -> float:
-        """Return 1 while cruising, and the ramp progress during a turn."""
-        if self.turn_state == CRUISING or self.turn_duration <= 0:
-            return 1.0 if self.turn_state == CRUISING else 0.0
-        progress = self.turn_elapsed / self.turn_duration
-        if self.turn_state == DECELERATING:
-            return max(0.0, 1.0 - progress)
-        return min(1.0, progress)
-
-    def _advance_horizontal(self, start: float, end: float) -> None:
-        """Integrate horizontal motion, including a turn that falls inside the step."""
-        time = start
-        while end - time > 1e-8:
-            state = self.turn_state
-            if state == CRUISING:
-                step = min(end - time, max(0.0, self.time_until_turn))
-                self.position.x += self.direction * self._eased_distance(time, time + step, 1.0, 1.0)
-                self.time_until_turn -= step
-                time += step
-                if self.time_until_turn <= 1e-8:
-                    self.turn_state = DECELERATING
-                    self.turn_elapsed = 0.0
-            elif state == DECELERATING:
-                step = min(end - time, max(0.0, self.turn_duration - self.turn_elapsed))
-                factor_start = 1.0 - self.turn_elapsed / self.turn_duration
-                factor_end = 1.0 - (self.turn_elapsed + step) / self.turn_duration
-                self.position.x += self.direction * self._eased_distance(
-                    time, time + step, factor_start, factor_end
-                )
-                self.turn_elapsed += step
-                time += step
-                if self.turn_duration - self.turn_elapsed <= 1e-8:
-                    self.direction *= -1
-                    self.frames = self._directed_frames[self.direction]
-                    self.turn_state = ACCELERATING
-                    self.turn_elapsed = 0.0
-            else:
-                step = min(end - time, max(0.0, self.turn_duration - self.turn_elapsed))
-                factor_start = self.turn_elapsed / self.turn_duration
-                factor_end = (self.turn_elapsed + step) / self.turn_duration
-                self.position.x += self.direction * self._eased_distance(
-                    time, time + step, factor_start, factor_end
-                )
-                self.turn_elapsed += step
-                time += step
-                if self.turn_duration - self.turn_elapsed <= 1e-8:
-                    self.turn_state = CRUISING
-                    self.turn_elapsed = 0.0
-                    self.time_until_turn = _phase_random.uniform(
-                        MIN_TURN_INTERVAL, MAX_TURN_INTERVAL
-                    )
-            if step <= 1e-8 and self.turn_state == state:
-                break
-
-    def _eased_distance(
+    def _place_target(
         self,
-        start: float,
-        end: float,
-        factor_start: float,
-        factor_end: float,
-    ) -> float:
-        """Integrate eased cruising speed times a linear turn factor."""
-        elapsed = end - start
-        if elapsed == 0:
-            return 0.0
-        slope = (factor_end - factor_start) / elapsed
-        base = self.cruise_speed * (
-            factor_start * elapsed + slope * elapsed * elapsed / 2
-        )
-        omega = self.speed_frequency
-        if omega == 0 or self.speed_variation == 0:
-            return base
-        phi = self.speed_phase + omega * start
-        cosine_start = math.cos(phi)
-        cosine_end = math.cos(phi + omega * elapsed)
-        sine_start = math.sin(phi)
-        sine_end = math.sin(phi + omega * elapsed)
-        sine_integral = (cosine_start - cosine_end) / omega
-        weighted_integral = (
-            -elapsed * cosine_end / omega + (sine_end - sine_start) / (omega * omega)
-        )
-        return base + self.speed_variation * (
-            factor_start * sine_integral + slope * weighted_integral
-        )
+        x: float,
+        y: float,
+        min_y: float,
+        max_y: float,
+        confine: bool,
+    ) -> None:
+        """Store a destination, keeping confined species inside their band."""
+        if confine:
+            y = min(max(y, min_y), max_y)
+        else:
+            y = min(y, self._floor_y)
+        if abs(x - self.position.x) < 8 and abs(y - self.position.y) < 8:
+            x = self.position.x + math.copysign(self.screen_width * 0.3, math.cos(self.heading) or 1)
+        self.target.update(x, y)
+
+    def _target_past_side(self, forward: float, y: float) -> None:
+        """Aim beyond the side the fish is already facing."""
+        extra = self._sprite_width() * _phase_random.uniform(0.55, 1.35)
+        x = self.screen_width + extra if forward >= 0 else -extra
+        self.target.update(x, y)
+
+    def _target_open_exit(self, forward: float) -> None:
+        """Aim through the top or a side, on a diagonal when the roll allows it."""
+        if _phase_random.random() < 0.34:
+            x = self.position.x + forward * self.screen_width * _phase_random.uniform(0.12, 0.5)
+            y = -self._sprite_height() * _phase_random.uniform(0.45, 1.25)
+            self.target.update(x, y)
+            return
+        y = self.position.y + self.screen_height * _phase_random.uniform(-0.2, 0.1)
+        self._target_past_side(forward, min(y, self._floor_y))
+
+    def _target_is_exit(self) -> bool:
+        """Return whether the destination lies outside the field of view."""
+        if self.target.x < -8 or self.target.x > self.screen_width + 8:
+            return True
+        if self.target.y < -8 and self.species.motion in {"cruise", "curve"}:
+            return True
+        return False
+
+    def _respect_bounds(self) -> None:
+        """Hold species in their water, stop at the sand, and notice a departure."""
+        min_y, max_y = self._habitat()
+        confined = self.species.motion in {"hover", "glide", "patrol"}
+        if confined and self.position.y < min_y:
+            self.position.y = min_y
+            self.target.y = max(self.target.y, min_y + (max_y - min_y) * 0.35)
+        floor = max_y if confined else self._floor_y
+        if self.position.y > floor:
+            self.position.y = floor
+            self.target.y = min(self.target.y, floor - max(16.0, (floor - min_y) * 0.2))
+        edge = self._outside_edge()
+        if edge is None or (edge == "top" and confined):
+            return
+        self._exit_edge = edge
+        self.offscreen_time = self._away_duration()
+        self.velocity.xy = (0, 0)
+
+    def _outside_edge(self) -> str | None:
+        """Return the open edge this fish has completely crossed, if any."""
+        half_w = self._sprite_width() / 2
+        half_h = self._sprite_height() / 2
+        if self.position.x + half_w < 0:
+            return "left"
+        if self.position.x - half_w > self.screen_width:
+            return "right"
+        if self.position.y + half_h < 0:
+            return "top"
+        return None
+
+    def _away_duration(self) -> float:
+        """Return how long this fish stays outside the view."""
+        motion = self.species.motion
+        if motion == "patrol":
+            return _phase_random.uniform(45.0, 90.0)
+        if motion == "hover":
+            return _phase_random.uniform(8.0, 18.0)
+        if motion == "glide":
+            return _phase_random.uniform(10.0, 22.0)
+        return _phase_random.uniform(4.0, 12.0)
+
+    def _entry_edges(self) -> tuple[str, ...]:
+        """Return edges this species may reappear from, skipping the one it left by."""
+        if self.species.motion in {"hover", "glide", "patrol"}:
+            edges = ["left", "right"]
+        else:
+            edges = ["left", "right", "top"]
+        if self._exit_edge in edges and len(edges) > 1:
+            edges = [edge for edge in edges if edge != self._exit_edge]
+        return tuple(edges)
+
+    def _entry_pitch(self) -> float:
+        """Return how steep a side entrance may be, in radians."""
+        motion = self.species.motion
+        if motion == "patrol":
+            return math.radians(5)
+        if motion == "glide":
+            return math.radians(8)
+        if motion == "hover":
+            return math.radians(18)
+        if motion == "curve":
+            return math.radians(34)
+        return math.radians(28)
+
+    def _update_facing(self) -> None:
+        """Swap the mirrored sprite only after the nose has swung well past ahead."""
+        forward = math.cos(self.heading)
+        if self.direction > 0 and forward < -0.28:
+            self.direction = -1
+        elif self.direction < 0 and forward > 0.28:
+            self.direction = 1
+        self.frames = self._directed_frames[self.direction]
+
+    def _visual_tilt(self) -> float:
+        """Return a small rotation, in radians, from this facing's level pose."""
+        if self.direction > 0:
+            tilt = self.heading
+        else:
+            tilt = _wrap_angle(self.heading - math.pi)
+        return max(-MAX_TILT, min(MAX_TILT, tilt))
+
+    def _rotated_frames(self) -> tuple[pygame.Surface, ...]:
+        """Return frames for the current tilt, rotating a bucket only once."""
+        bucket = int(round(math.degrees(self._visual_tilt()) / TILT_STEP_DEGREES))
+        bucket = max(-8, min(8, bucket))
+        key = (self.direction, bucket)
+        cached = self._rotation_cache.get(key)
+        if cached is None:
+            # Positive pygame rotation is counter-clockwise. Screen y grows
+            # downward, so a positive tilt (nose down) is a negative rotation.
+            angle = -bucket * TILT_STEP_DEGREES * self.direction
+            cached = tuple(
+                pygame.transform.rotate(frame, angle) for frame in self._directed_frames[self.direction]
+            )
+            if len(self._rotation_cache) > 20:
+                self._rotation_cache.pop(next(iter(self._rotation_cache)))
+            self._rotation_cache[key] = cached
+        return cached
 
     def draw(self, surface: pygame.Surface) -> None:
-        """Blit the current animation frame centered on the fish position."""
-        frame = self.frames[self.frame_index]
+        """Blit the current frame, tilted to follow the swim heading."""
+        if self.offscreen_time > 0:
+            return
+        frame = self._rotated_frames()[self.frame_index]
         destination = frame.get_rect(center=(round(self.position.x), round(self.position.y)))
         surface.blit(frame, destination)
 
-    def _horizontal_extent(self) -> float:
-        """Return half of the shared frame width."""
-        return self.frames[0].get_width() / 2
+    def _sprite_width(self) -> float:
+        return float(self._directed_frames[self.direction][0].get_width())
 
-    def _wrap_horizontally(self) -> None:
-        """Place the fish just off the opposite edge once it has fully exited."""
-        extent = self._horizontal_extent()
-        exited_right = self.position.x - extent > self.screen_width
-        exited_left = self.position.x + extent < 0
-        if self.species.motion == "patrol" and (exited_right or exited_left):
-            self.offscreen_time = self.away_time
-            self._park_offscreen()
-            return
-        if exited_right:
-            self.position.x = -extent
-        elif exited_left:
-            self.position.x = self.screen_width + extent
+    def _sprite_height(self) -> float:
+        return float(self._directed_frames[self.direction][0].get_height())
+
+    def _horizontal_extent(self) -> float:
+        return self._sprite_width() / 2
+
+    def _body_radius(self) -> float:
+        return min(self._sprite_width(), self._sprite_height()) * 0.42
+
+    def _compute_floor_y(self) -> float:
+        """Return the lowest sprite center that stays above the sand."""
+        source = Scenery.load_source()
+        src_w, src_h = source.get_size()
+        scale = max(self.screen_width / src_w, self.screen_height / src_h)
+        scaled_h = src_h * scale
+        offset = (self.screen_height - scaled_h) / 2
+        sand = offset + 0.835 * scaled_h
+        limit = min(float(self.screen_height), sand)
+        return limit - self._sprite_height() * 0.5
+
+    def _habitat(self) -> tuple[float, float]:
+        """Return the center y band for this species, above the sand."""
+        floor = self._floor_y
+        ceiling = self._sprite_height() * 0.15
+        if floor <= ceiling:
+            middle = min(self.screen_height, floor) * 0.5
+            return middle, middle
+        span = floor - ceiling
+        min_y = ceiling + span * self.species.depth_min
+        max_y = min(floor, ceiling + span * self.species.depth_max)
+        return min_y, max_y
 
     def _park_offscreen(self) -> None:
-        """Hold a patrolling fish fully outside the screen."""
+        """Hold a fish fully outside the screen until its visit begins."""
         margin = self._horizontal_extent() + 4
-        if self.direction < 0:
+        if math.cos(self.heading) < 0:
             self.position.x = -margin
         else:
             self.position.x = self.screen_width + margin
+        self.velocity.xy = (0, 0)
 
     def _place_at_entry(self) -> None:
-        """Start a pass just outside the edge the fish swims in from."""
-        extent = self._horizontal_extent()
-        if self.direction < 0:
-            self.position.x = self.screen_width + extent
+        """Arrive just outside a random edge, already swimming inward."""
+        edge = _phase_random.choice(self._entry_edges())
+        min_y, max_y = self._habitat()
+        half_w = self._sprite_width() / 2
+        half_h = self._sprite_height() / 2
+        pitch = self._entry_pitch()
+        if edge == "left":
+            self.position.update(-half_w - 1, _phase_random.uniform(min_y, max_y))
+            self.heading = _phase_random.uniform(-pitch, pitch)
+        elif edge == "right":
+            self.position.update(self.screen_width + half_w + 1, _phase_random.uniform(min_y, max_y))
+            self.heading = _wrap_angle(math.pi + _phase_random.uniform(-pitch, pitch))
         else:
-            self.position.x = -extent
+            inset = half_w + 8
+            self.position.update(
+                _phase_random.uniform(inset, max(inset, self.screen_width - inset)),
+                -half_h - 1,
+            )
+            slant = _phase_random.uniform(math.radians(24), math.radians(52))
+            self.heading = math.pi / 2 + slant * _phase_random.choice((-1.0, 1.0))
+        self._set_course_ahead()
+        self.direction = 1 if math.cos(self.heading) >= 0 else -1
+        self.frames = self._directed_frames[self.direction]
+        self.velocity.update(
+            math.cos(self.heading) * self.cruise_speed,
+            math.sin(self.heading) * self.cruise_speed,
+        )
+
+    def _set_course_ahead(self) -> None:
+        """Place the first destination along the entry heading."""
+        distance = math.hypot(self.screen_width, self.screen_height) * _phase_random.uniform(0.5, 1.05)
+        x = self.position.x + math.cos(self.heading) * distance
+        y = self.position.y + math.sin(self.heading) * distance
+        min_y, max_y = self._habitat()
+        motion = self.species.motion
+        if motion == "hover":
+            y = min(max(self.position.y + math.sin(self.heading) * self._sprite_height(), min_y), max_y)
+            reach = self._sprite_height() * _phase_random.uniform(1.4, 3.2)
+            x = self.position.x + math.copysign(reach, math.cos(self.heading) or 1)
+            margin = self._sprite_width()
+            x = min(max(x, margin), self.screen_width - margin)
+        elif motion in {"glide", "patrol"}:
+            y = min(max(y, min_y), max_y)
+            if math.cos(self.heading) >= 0:
+                x = max(x, self.screen_width + self._sprite_width() * 0.4)
+            else:
+                x = min(x, -self._sprite_width() * 0.4)
+        else:
+            y = min(y, self._floor_y)
+        self.target.update(x, y)
+
+
+def _retarget_fraction(motion: str) -> float:
+    """How close a fish gets before it chooses another destination."""
+    if motion == "hover":
+        return 0.22
+    if motion == "patrol":
+        return 0.85
+    if motion == "glide":
+        return 0.4
+    return 0.55
+
+
+def _wrap_angle(angle: float) -> float:
+    """Wrap an angle into the range -pi to pi."""
+    return (angle + math.pi) % math.tau - math.pi
+
+
+def _mix_angle(start: float, end: float, weight: float) -> float:
+    """Move from start toward end by weight, without crossing the long way."""
+    return _wrap_angle(start + _wrap_angle(end - start) * weight)
+
+
+def _dim(frame: pygame.Surface, brightness: float) -> pygame.Surface:
+    """Darken a frame once. Full brightness returns the same surface."""
+    if brightness >= 0.995:
+        return frame
+    image = frame.copy()
+    shade = pygame.Surface(frame.get_size(), pygame.SRCALPHA)
+    level = max(0, min(255, round(brightness * 255)))
+    shade.fill((level, level, level, 255))
+    image.blit(shade, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    return image
 
 
 def _validate_sheet(sheet: pygame.Surface, species: FishSpecies) -> None:

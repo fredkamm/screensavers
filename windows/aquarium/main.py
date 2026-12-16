@@ -5,16 +5,18 @@ import random
 import pygame
 
 from bubbles import BubbleSystem
-from fish import Fish
+from fish import LAYER_SIZE, LAYER_SPEED, Fish
 from scenery import Scenery
 from species import SPECIES
+from stage import world_scale
 
 FPS = 60
 BACKGROUND = (0, 0, 0)
 PRIMARY_DISPLAY = 0
-FISH_COUNT = 12
-MIN_SCALE = 0.6
-MAX_SCALE = 1.4
+FISH_COUNT = 18
+SOFT_CAP = 3
+MIN_SCALE = 0.9
+MAX_SCALE = 1.1
 
 
 def primary_resolution() -> tuple[int, int]:
@@ -26,19 +28,35 @@ def primary_resolution() -> tuple[int, int]:
 
 
 def create_school(screen_width: int, screen_height: int) -> list[Fish]:
-    """Create fish spread across the screen with individual speeds and sizes."""
-    roster = list(SPECIES)
-    if FISH_COUNT >= len(roster):
-        pool = [species for species in SPECIES if species.max_count != 1] or list(SPECIES)
-        roster.extend(random.choice(pool) for _ in range(FISH_COUNT - len(roster)))
-    else:
-        roster = random.sample(roster, FISH_COUNT)
+    """Create a balanced school sized for this display."""
+    counts = {species: 0 for species in SPECIES}
+    roster = []
+    for species in SPECIES:
+        if len(roster) >= FISH_COUNT:
+            break
+        roster.append(species)
+        counts[species] += 1
+    while len(roster) < FISH_COUNT:
+        eligible = [
+            species
+            for species in SPECIES
+            if counts[species] < (species.max_count if species.max_count is not None else SOFT_CAP)
+        ]
+        if not eligible:
+            break
+        least = min(counts[species] for species in eligible)
+        species = random.choice([species for species in eligible if counts[species] == least])
+        roster.append(species)
+        counts[species] += 1
     random.shuffle(roster)
 
+    scale = world_scale(screen_height)
     school: list[Fish] = []
-    for species in roster:
-        speed = random.uniform(species.min_speed, species.max_speed)
+    for index, species in enumerate(roster):
+        layer = index % 3
+        speed = random.uniform(species.min_speed, species.max_speed) * LAYER_SPEED[layer] * scale
         direction = random.choice((-1, 1))
+        size = random.uniform(MIN_SCALE, MAX_SCALE) * LAYER_SIZE[layer] * scale
         school.append(
             Fish(
                 species,
@@ -52,7 +70,8 @@ def create_school(screen_width: int, screen_height: int) -> list[Fish]:
                 pygame.Vector2(speed * direction, 0),
                 screen_width,
                 screen_height,
-                random.uniform(MIN_SCALE, MAX_SCALE),
+                size,
+                layer,
             )
         )
     return school
@@ -71,7 +90,7 @@ def main() -> None:
         width, height = screen.get_size()
         school = create_school(width, height)
         scenery = Scenery(width, height, enabled=True)
-        bubbles = BubbleSystem(width, height, enabled=True)
+        bubbles = BubbleSystem(width, height, enabled=True, scenery=scenery)
         clock = pygame.time.Clock()
         running = True
         while running:
@@ -83,13 +102,17 @@ def main() -> None:
                     running = False
 
             for fish in school:
-                fish.update(dt)
+                fish.update(dt, school)
             bubbles.update(dt)
             screen.fill(BACKGROUND)
             scenery.draw(screen)
-            bubbles.draw(screen)
-            for fish in school:
-                fish.draw(screen)
+            ordered = sorted(school, key=lambda fish: (fish.layer, fish.position.y))
+            for layer in range(3):
+                if layer < 2:
+                    bubbles.draw(screen, layer)
+                for fish in ordered:
+                    if fish.layer == layer:
+                        fish.draw(screen)
             pygame.display.flip()
     finally:
         pygame.quit()
