@@ -54,4 +54,14 @@ CLOWNFISH = FishSpecies(
     max_speed=110,
 )
 
-SPECIES: tuple[FishSpecies, ...] = (YELLOW_TANG, CLOWNFISH)
+BLUE_TANG = FishSpecies(
+    name="Blue Tang",
+    sheet_path=ASSETS / "blue_tang_swim.png",
+    frame_count=6,
+    animation_fps=8,
+    base_width=115,
+    min_speed=60,
+    max_speed=160,
+)
+
+SPECIES: tuple[FishSpecies, ...] = (YELLOW_TANG, CLOWNFISH, BLUE_TANG)
