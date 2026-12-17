@@ -1,0 +1,158 @@
+{
+  "size_pixels": [
+    1672,
+    941
+  ],
+  "coordinates": "normalized image coordinates; origin top left; x grows right and y down",
+  "profiles": {
+    "initial": [
+      [
+        0,
+        0.701
+      ],
+      [
+        0.1,
+        0.665
+      ],
+      [
+        0.19,
+        0.721
+      ],
+      [
+        0.3,
+        0.732
+      ],
+      [
+        0.41,
+        0.739
+      ],
+      [
+        0.52,
+        0.742
+      ],
+      [
+        0.63,
+        0.736
+      ],
+      [
+        0.74,
+        0.746
+      ],
+      [
+        0.86,
+        0.724
+      ],
+      [
+        0.94,
+        0.756
+      ],
+      [
+        1,
+        0.766
+      ]
+    ],
+    "moderate": [
+      [
+        0,
+        0.704
+      ],
+      [
+        0.1,
+        0.662
+      ],
+      [
+        0.19,
+        0.718
+      ],
+      [
+        0.3,
+        0.729
+      ],
+      [
+        0.41,
+        0.733
+      ],
+      [
+        0.52,
+        0.737
+      ],
+      [
+        0.63,
+        0.733
+      ],
+      [
+        0.74,
+        0.746
+      ],
+      [
+        0.86,
+        0.7
+      ],
+      [
+        0.94,
+        0.748
+      ],
+      [
+        1,
+        0.759
+      ]
+    ],
+    "heavy": [
+      [
+        0,
+        0.617
+      ],
+      [
+        0.1,
+        0.574
+      ],
+      [
+        0.19,
+        0.654
+      ],
+      [
+        0.3,
+        0.673
+      ],
+      [
+        0.41,
+        0.693
+      ],
+      [
+        0.52,
+        0.714
+      ],
+      [
+        0.63,
+        0.708
+      ],
+      [
+        0.74,
+        0.691
+      ],
+      [
+        0.86,
+        0.624
+      ],
+      [
+        0.94,
+        0.61
+      ],
+      [
+        1,
+        0.598
+      ]
+    ]
+  },
+  "masks": {
+    "woodland_ground_mask.png": "allowable drift region",
+    "woodland_sky_mask.png": "conservative sky lighting weights",
+    "woodland_vegetation_mask.png": "regional coverage weights, not pixel-perfect segmentation",
+    "woodland_ground_reveal_order.png": "lower values accumulate first within ground mask"
+  },
+  "notes": [
+    "Approximate control geometry; validate against image and adjust edge profiles if needed.",
+    "Mirror all scenery maps and coordinate profiles together for right displays. Never mirror particles or wind.",
+    "Use the same aspect-preserving transform for image and masks."
+  ]
+}

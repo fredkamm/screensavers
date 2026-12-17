@@ -1,0 +1,20 @@
+{
+  "description": "Preview-only proposed side woodland RGB multipliers, applied before runtime weather darkening. Use source orientation, mirror after applying right profile. Interpolate vertically at y = 0.25, 0.69, 0.88, horizontally using smoothstep from x = 0.15 to 1.0. Clamp RGB to 255. These are sRGB multipliers, not linear-light.",
+  "vertical_positions": [0.25, 0.69, 0.88],
+  "horizontal_blend": [0.15, 1.0],
+  "initial": {
+    "outer": [[0.76,0.79,0.83],[0.70,0.74,0.79],[0.73,0.76,0.81]],
+    "left_inner": [[0.48,0.55,0.65],[0.50,0.55,0.60],[0.67,0.70,0.75]],
+    "right_inner": [[0.70,0.82,0.98],[0.48,0.55,0.65],[0.69,0.75,0.84]]
+  },
+  "moderate": {
+    "outer": [[0.86,0.88,0.94],[0.84,0.87,0.92],[0.87,0.89,0.95]],
+    "left_inner": [[0.65,0.69,0.76],[0.74,0.77,0.83],[0.75,0.80,0.86]],
+    "right_inner": [[0.82,0.91,1.0],[0.59,0.67,0.75],[0.78,0.83,0.89]]
+  },
+  "heavy": {
+    "outer": [[0.96,0.96,0.96],[0.95,0.95,0.96],[0.98,0.95,0.94]],
+    "left_inner": [[0.82,0.79,0.80],[0.84,0.83,0.85],[1.02,0.95,0.93]],
+    "right_inner": [[0.98,1.04,1.06],[0.94,0.94,0.95],[0.98,0.94,0.93]]
+  }
+}
