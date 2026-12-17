@@ -1,0 +1,7 @@
+# Solar Odyssey GPU runtime.
+# These are the versions that imported and opened a standalone ModernGL
+# context on Python 3.14.7. pygame-ce stays in the repository
+# requirements.txt. PyInstaller stays in requirements-build.txt.
+moderngl==5.13.0
+glcontext==3.2.0
+numpy==2.5.5
